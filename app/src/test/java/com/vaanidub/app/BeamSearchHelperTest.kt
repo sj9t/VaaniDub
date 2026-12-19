@@ -104,15 +104,18 @@ class BeamSearchHelperTest {
         val segments = listOf(
             DialogueSegment(
                 projectId = "p1", segmentIndex = 0, startMs = 0L, endMs = 1000L,
-                englishText = "Hello world", hindiText = "", isTranslated = true
+                speakerId = 0, englishText = "Hello world", hindiText = "",
+                assignedVoiceId = "piper-hi-rohan-int8", isTranslated = true
             ),
             DialogueSegment(
                 projectId = "p1", segmentIndex = 1, startMs = 1000L, endMs = 2000L,
-                englishText = "How are you", hindiText = "आप कैसे हैं", isTranslated = true
+                speakerId = 0, englishText = "How are you", hindiText = "आप कैसे हैं",
+                assignedVoiceId = "piper-hi-rohan-int8", isTranslated = true
             ),
             DialogueSegment(
                 projectId = "p1", segmentIndex = 2, startMs = 2000L, endMs = 3000L,
-                englishText = "   ", hindiText = "", isTranslated = false
+                speakerId = 0, englishText = "   ", hindiText = "",
+                assignedVoiceId = "piper-hi-rohan-int8", isTranslated = false
             )
         )
         val pending = DubbingPipelineOrchestrator.segmentsRequiringTranslation(segments)
