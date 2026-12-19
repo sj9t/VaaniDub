@@ -52,16 +52,17 @@ object BeamSearchHelper {
                 }
                 activeCount++
                 val rawLogits = nextLogits(beam.tokens).clone()
+                sanitizeLogitsInPlace(rawLogits)
 
-                if (padTokenId in rawLogits.indices) rawLogits[padTokenId] = -1e9f
+                if (padTokenId in rawLogits.indices) rawLogits[padTokenId] = Float.NEGATIVE_INFINITY
                 for (bad in badTokenIds) {
-                    if (bad in rawLogits.indices) rawLogits[bad] = -1e9f
+                    if (bad in rawLogits.indices) rawLogits[bad] = Float.NEGATIVE_INFINITY
                 }
                 applyRepetitionPenalty(rawLogits, beam.tokens, prefixLen, repetitionPenalty)
                 blockRepeatedTrigrams(rawLogits, beam.tokens, prefixLen)
 
                 if (step == 0 && eosTokenId in rawLogits.indices) {
-                    rawLogits[eosTokenId] = -1e9f
+                    rawLogits[eosTokenId] = Float.NEGATIVE_INFINITY
                 }
 
                 val logProbs = logSoftmaxInPlace(rawLogits)
@@ -133,23 +134,43 @@ object BeamSearchHelper {
             if (tokens[i] == prev1 && tokens[i + 1] == prev2) {
                 val blocked = tokens[i + 2]
                 if (blocked in logits.indices) {
-                    logits[blocked] = -1e9f
+                    logits[blocked] = Float.NEGATIVE_INFINITY
                 }
             }
         }
     }
 
+    private fun sanitizeLogitsInPlace(logits: FloatArray) {
+        var finiteCount = 0
+        for (i in logits.indices) {
+            val v = logits[i]
+            if (v.isFinite()) {
+                finiteCount++
+            } else {
+                logits[i] = Float.NEGATIVE_INFINITY
+            }
+        }
+        if (finiteCount == 0) {
+            throw IllegalStateException("Decoder returned all non-finite logits (model weights or ONNX session invalid)")
+        }
+    }
+
     private fun logSoftmaxInPlace(logits: FloatArray): FloatArray {
         var maxVal = Float.NEGATIVE_INFINITY
-        for (v in logits) if (v > maxVal) maxVal = v
+        for (v in logits) {
+            if (v.isFinite() && v > maxVal) maxVal = v
+        }
+        if (maxVal == Float.NEGATIVE_INFINITY) return logits
         var sumExp = 0.0
         for (v in logits) {
+            if (!v.isFinite()) continue
             val diff = (v - maxVal).toDouble()
             if (diff > -50.0) sumExp += exp(diff)
         }
         val logZ = (maxVal + ln(sumExp.coerceAtLeast(1e-12))).toFloat()
         for (i in logits.indices) {
-            logits[i] = logits[i] - logZ
+            val v = logits[i]
+            logits[i] = if (v.isFinite()) (v - logZ) else Float.NEGATIVE_INFINITY
         }
         return logits
     }
@@ -161,7 +182,7 @@ object BeamSearchHelper {
 
         for (i in values.indices) {
             val v = values[i]
-            if (v <= bestVal[safeK - 1]) continue
+            if (!v.isFinite() || v <= bestVal[safeK - 1]) continue
             var pos = safeK - 1
             while (pos > 0 && v > bestVal[pos - 1]) {
                 bestVal[pos] = bestVal[pos - 1]

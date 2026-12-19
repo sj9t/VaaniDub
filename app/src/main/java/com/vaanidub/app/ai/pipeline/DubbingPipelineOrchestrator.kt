@@ -287,7 +287,7 @@ class DubbingPipelineOrchestrator(
 
             // --- STAGE 5: OFFLINE ENGLISH -> HINDI TRANSLATION ---
             if (mode != PipelineRunMode.RENDER_ONLY) {
-                val needTranslation = existingSegments.filter { !it.isTranslated && it.englishText.isNotBlank() }
+                val needTranslation = segmentsRequiringTranslation(existingSegments)
                 if (needTranslation.isNotEmpty()) {
                     checkCancelled()
                     val trSpec = ModelCatalog.findById(settings.selectedTranslatorModelId)
@@ -300,20 +300,26 @@ class DubbingPipelineOrchestrator(
 
                     OpusMtTranslator(
                         modelDir = trDir,
-                        useNnapi = settings.useNnapi,
+                        useNnapi = false,
                         lowRamMode = settings.lowRamMode
                     ).use { translator ->
                         val totalCount = needTranslation.size
                         for ((doneIdx, seg) in needTranslation.withIndex()) {
                             checkCancelled()
+                            val hasSpeakableText = seg.englishText.any { it.isLetterOrDigit() }
                             val hindi = translator.translateToNaturalHindi(
                                 englishText = seg.englishText,
                                 numBeams = if (settings.lowRamMode) 1 else 2,
                                 isCancelled = { cancelRequested.get() }
                             )
+                            if (hasSpeakableText && hindi.isBlank() && !cancelRequested.get()) {
+                                throw IOException(
+                                    "OPUS-MT EN→HI returned blank Hindi for \"${seg.englishText.take(40)}\". Verify OPUS-MT EN→HI in Models tab."
+                                )
+                            }
                             val updated = seg.copy(
                                 hindiText = hindi,
-                                isTranslated = true,
+                                isTranslated = hindi.isNotBlank(),
                                 isSynthesized = false
                             )
                             repository.saveSegment(updated)
@@ -638,4 +644,9 @@ class DubbingPipelineOrchestrator(
 
     private fun sanitizeFileName(raw: String): String =
         raw.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(40).ifBlank { "vaanidub_output" }
+
+    companion object {
+        internal fun segmentsRequiringTranslation(segments: List<DialogueSegment>): List<DialogueSegment> =
+            segments.filter { (!it.isTranslated || it.hindiText.isBlank()) && it.englishText.isNotBlank() }
+    }
 }

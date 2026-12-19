@@ -50,10 +50,10 @@ class SentencePieceUnigramTokenizer(
         val cfg = configFile?.takeIf { it.exists() }?.let {
             Json.parseToJsonElement(it.readText()).jsonObject
         }
-        eosTokenId = cfg?.get("eos_token_id")?.jsonPrimitive?.int ?: (vocab["</s>"] ?: 0)
+        eosTokenId = cfg?.get("eos_token_id")?.jsonPrimitive?.content?.toIntOrNull() ?: (vocab["</s>"] ?: 0)
         unkTokenId = vocab["<unk>"] ?: 1
-        padTokenId = cfg?.get("pad_token_id")?.jsonPrimitive?.int ?: (vocab["<pad>"] ?: maxId)
-        decoderStartTokenId = cfg?.get("decoder_start_token_id")?.jsonPrimitive?.int ?: padTokenId
+        padTokenId = cfg?.get("pad_token_id")?.jsonPrimitive?.content?.toIntOrNull() ?: (vocab["<pad>"] ?: maxId)
+        decoderStartTokenId = cfg?.get("decoder_start_token_id")?.jsonPrimitive?.content?.toIntOrNull() ?: padTokenId
 
         val parsedPieces = parseModelProto(spmFile.readBytes())
         pieceToScore = HashMap(parsedPieces.size)
@@ -65,6 +65,9 @@ class SentencePieceUnigramTokenizer(
             }
         }
         maxPieceLength = longest
+        check(vocab.isNotEmpty() && pieceToScore.isNotEmpty()) {
+            "OPUS-MT tokenizer files appear empty or corrupted (vocab=${vocab.size}, spm=${pieceToScore.size})"
+        }
     }
 
     fun encode(text: String, maxTokens: Int = 510): IntArray {

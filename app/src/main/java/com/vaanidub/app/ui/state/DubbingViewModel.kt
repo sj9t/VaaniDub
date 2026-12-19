@@ -76,6 +76,12 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
     private val _isVoiceTesting = MutableStateFlow(false)
     val isVoiceTesting: StateFlow<Boolean> = _isVoiceTesting.asStateFlow()
 
+    private val _isTestingTranslation = MutableStateFlow(false)
+    val isTestingTranslation: StateFlow<Boolean> = _isTestingTranslation.asStateFlow()
+
+    private val _translationSelfTestResult = MutableStateFlow<String?>(null)
+    val translationSelfTestResult: StateFlow<String?> = _translationSelfTestResult.asStateFlow()
+
     private val _isStarterPackDownloading = MutableStateFlow(false)
     val isStarterPackDownloading: StateFlow<Boolean> = _isStarterPackDownloading.asStateFlow()
 
@@ -295,9 +301,14 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
                 return@launch
             }
             val translated = withContext(Dispatchers.IO) {
-                OpusMtTranslator(trDir, s.useNnapi, s.lowRamMode).use { tr ->
-                    tr.translateToNaturalHindi(segment.englishText, numBeams = 2)
+                runCatching {
+                    OpusMtTranslator(trDir, false, s.lowRamMode).use { tr ->
+                        tr.translateToNaturalHindi(segment.englishText, numBeams = 2)
+                    }
                 }
+            }.getOrElse { err ->
+                _events.tryEmit("Re-translation failed: ${err.message}")
+                return@launch
             }
             if (translated.isNotBlank()) {
                 repository.saveSegment(
@@ -308,6 +319,8 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
                     )
                 )
                 _events.tryEmit("Segment #${segment.segmentIndex + 1} re-translated offline")
+            } else {
+                _events.tryEmit("Re-translation produced empty Hindi text")
             }
         }
     }
@@ -368,6 +381,45 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
                 playLocalAudioFile(sampleOut)
             }.onFailure { err ->
                 _events.tryEmit("Voice test failed: ${err.message}")
+            }
+        }
+    }
+
+    fun runTranslationSelfTest(modelId: String) {
+        viewModelScope.launch {
+            if (_isTestingTranslation.value) return@launch
+            val trDir = storage.resolveInstalledDirOrFile(modelId)
+            if (trDir == null) {
+                _translationSelfTestResult.value = "Model files incomplete or corrupted — tap Delete then Download."
+                refreshModelStatuses()
+                return@launch
+            }
+            _isTestingTranslation.value = true
+            _translationSelfTestResult.value = null
+            val res = withContext(Dispatchers.IO) {
+                runCatching {
+                    OpusMtTranslator(
+                        modelDir = trDir,
+                        useNnapi = false,
+                        lowRamMode = settings.value.lowRamMode
+                    ).use { translator ->
+                        translator.translateToNaturalHindi("Hello, how are you today?", numBeams = 1)
+                    }
+                }
+            }
+            _isTestingTranslation.value = false
+            res.onSuccess { hindi ->
+                val msg = if (hindi.isNotBlank()) {
+                    "✓ Offline test: \"Hello, how are you today?\" → \"$hindi\""
+                } else {
+                    "✗ Model loaded cleanly but returned empty Hindi output."
+                }
+                _translationSelfTestResult.value = msg
+                _events.tryEmit(msg)
+            }.onFailure { err ->
+                val msg = "✗ EN→HI test failed: ${err.message ?: err::class.java.simpleName}"
+                _translationSelfTestResult.value = msg
+                _events.tryEmit(msg)
             }
         }
     }

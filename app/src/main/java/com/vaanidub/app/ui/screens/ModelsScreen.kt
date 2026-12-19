@@ -46,6 +46,8 @@ fun ModelsScreen(viewModel: DubbingViewModel) {
     val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val isStarterDownloading by viewModel.isStarterPackDownloading.collectAsStateWithLifecycle()
+    val isTestingTranslation by viewModel.isTestingTranslation.collectAsStateWithLifecycle()
+    val translationSelfTestResult by viewModel.translationSelfTestResult.collectAsStateWithLifecycle()
 
     var pendingImportModelId by remember { mutableStateOf<String?>(null) }
     val importLauncher = rememberLauncherForActivityResult(
@@ -140,7 +142,10 @@ fun ModelsScreen(viewModel: DubbingViewModel) {
                         onImportLocal = {
                             pendingImportModelId = status.spec.id
                             importLauncher.launch(arrayOf("*/*"))
-                        }
+                        },
+                        isTestingTranslation = isTestingTranslation && status.spec.category == ModelCategory.TRANSLATION,
+                        translationTestResult = if (status.spec.category == ModelCategory.TRANSLATION) translationSelfTestResult else null,
+                        onTestTranslation = { viewModel.runTranslationSelfTest(status.spec.id) }
                     )
                 }
             }
@@ -160,7 +165,10 @@ private fun ModelCard(
     onCancel: () -> Unit,
     onDelete: () -> Unit,
     onSelectDefault: () -> Unit,
-    onImportLocal: () -> Unit
+    onImportLocal: () -> Unit,
+    isTestingTranslation: Boolean,
+    translationTestResult: String?,
+    onTestTranslation: () -> Unit
 ) {
     val spec = status.spec
     Card {
@@ -216,13 +224,27 @@ private fun ModelCard(
                         }
                     }
                     status.isInstalled -> {
-                        if (spec.category != ModelCategory.AUDIO_AI) {
-                            FilledTonalButton(onClick = onSelectDefault, modifier = Modifier.weight(1f)) {
-                                Text(if (isSelected) "Active Default" else "Use Model")
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (spec.category != ModelCategory.AUDIO_AI) {
+                                FilledTonalButton(onClick = onSelectDefault) {
+                                    Text(if (isSelected) "Active Default" else "Use Model")
+                                }
                             }
-                        }
-                        OutlinedButton(onClick = onDelete) {
-                            Text("Delete")
+                            if (spec.category == ModelCategory.TRANSLATION) {
+                                OutlinedButton(
+                                    onClick = onTestTranslation,
+                                    enabled = !isTestingTranslation
+                                ) {
+                                    Text(if (isTestingTranslation) "Testing..." else "Test EN→HI")
+                                }
+                            }
+                            OutlinedButton(onClick = onDelete) {
+                                Text("Delete")
+                            }
                         }
                     }
                     else -> {
@@ -234,6 +256,18 @@ private fun ModelCard(
                         }
                     }
                 }
+            }
+            if (!translationTestResult.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    translationTestResult,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (translationTestResult.startsWith("✓")) {
+                        MaterialTheme.colorScheme.tertiary
+                    } else {
+                        MaterialTheme.colorScheme.error
+                    }
+                )
             }
         }
     }

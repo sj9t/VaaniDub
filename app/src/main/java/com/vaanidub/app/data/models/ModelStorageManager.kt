@@ -6,6 +6,8 @@ import android.provider.OpenableColumns
 import com.vaanidub.app.domain.model.AiModelSpec
 import com.vaanidub.app.domain.model.ArchiveType
 import com.vaanidub.app.domain.model.InstalledModelStatus
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
 import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
 import java.io.BufferedInputStream
@@ -38,7 +40,14 @@ class ModelStorageManager(private val context: Context) {
                 } else {
                     1L
                 }
-                f.length() >= minExpected
+                if (f.length() < minExpected) return@all false
+                if (fileSpec.relativePath.endsWith(".json", ignoreCase = true) && f.length() < 5_000_000L) {
+                    val validJson = runCatching {
+                        Json.parseToJsonElement(f.readText()).jsonObject.isNotEmpty()
+                    }.getOrDefault(false)
+                    if (!validJson) return@all false
+                }
+                true
             }
             ArchiveType.TAR_BZ2 -> {
                 val primary = primaryModelFile(spec)

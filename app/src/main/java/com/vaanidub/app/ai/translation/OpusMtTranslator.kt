@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtSession
 import com.vaanidub.app.ai.tokenizer.SentencePieceUnigramTokenizer
 import java.io.Closeable
 import java.io.File
+import java.io.IOException
 import java.nio.LongBuffer
 
 /**
@@ -13,36 +14,33 @@ import java.nio.LongBuffer
  */
 class OpusMtTranslator(
     modelDir: File,
-    useNnapi: Boolean,
+    @Suppress("UNUSED_PARAMETER") useNnapi: Boolean,
     lowRamMode: Boolean
 ) : Closeable {
 
     private val tokenizer: SentencePieceUnigramTokenizer
-    private val encFile: File
-    private val lowRamMode: Boolean
-    private var encoderSession: OrtSession
+    private val encoderSession: OrtSession
     private val decoderSession: OrtSession
-    val nnapiActive: Boolean
+    val nnapiActive: Boolean = false
 
     init {
         val spmFile = File(modelDir, "source.spm")
         val vocabFile = File(modelDir, "vocab.json")
         val configFile = File(modelDir, "config.json")
-        encFile = File(modelDir, "encoder_model_quantized.onnx")
+        val encFile = File(modelDir, "encoder_model_quantized.onnx")
         val decFile = File(modelDir, "decoder_model_quantized.onnx")
-        this.lowRamMode = lowRamMode
 
         require(spmFile.exists() && vocabFile.exists() && encFile.exists() && decFile.exists()) {
             "Missing OPUS-MT en->hi ONNX model files in ${modelDir.absolutePath}"
         }
 
         tokenizer = SentencePieceUnigramTokenizer(spmFile, vocabFile, configFile)
-        val (enc, encNnapi) = OnnxSessionFactory.createSession(encFile, useNnapi, lowRamMode)
-        // Autoregressive decoder uses dynamic sequence lengths each step; CPU/XNNPACK avoids NNAPI dynamic-shape failures
+        // Dynamic-shape INT8 quantized seq2seq transformers run deterministically and fast on CPU/XNNPACK;
+        // device NNAPI drivers frequently fail or yield NaN hidden states on variable seqLen.
+        val (enc, _) = OnnxSessionFactory.createSession(encFile, useNnapi = false, lowRamMode = lowRamMode)
         val (dec, _) = OnnxSessionFactory.createSession(decFile, useNnapi = false, lowRamMode = lowRamMode)
         encoderSession = enc
         decoderSession = dec
-        nnapiActive = encNnapi
     }
 
     @Synchronized
@@ -61,16 +59,32 @@ class OpusMtTranslator(
 
         for ((idx, sentence) in sentences.withIndex()) {
             if (isCancelled()) break
-            val rawHindi = translateSingleClause(
+            val hasSpeakable = sentence.any { it.isLetterOrDigit() }
+            var rawHindi = translateSingleClause(
                 clause = sentence,
                 numBeams = numBeams,
                 maxNewTokens = maxNewTokens,
+                repetitionPenalty = 1.15f,
                 isCancelled = isCancelled,
                 onProgress = { sub ->
                     onProgress(((idx + sub) / sentences.size.coerceAtLeast(1)).coerceIn(0f, 1f))
                 }
             )
-            val polished = HindiConversationalPostProcessor.refine(rawHindi, sentence)
+            var polished = HindiConversationalPostProcessor.refine(rawHindi, sentence)
+            if (hasSpeakable && polished.isBlank() && !isCancelled() && numBeams > 1) {
+                rawHindi = translateSingleClause(
+                    clause = sentence,
+                    numBeams = 1,
+                    maxNewTokens = maxNewTokens,
+                    repetitionPenalty = 1.0f,
+                    isCancelled = isCancelled,
+                    onProgress = {}
+                )
+                polished = HindiConversationalPostProcessor.refine(rawHindi, sentence)
+            }
+            if (hasSpeakable && polished.isBlank() && !isCancelled()) {
+                throw IOException("OPUS-MT produced empty Hindi output for: \"${sentence.take(48)}\"")
+            }
             if (polished.isNotBlank()) {
                 translatedParts.add(polished)
             }
@@ -83,6 +97,7 @@ class OpusMtTranslator(
         clause: String,
         numBeams: Int,
         maxNewTokens: Int,
+        repetitionPenalty: Float,
         isCancelled: () -> Boolean,
         onProgress: (Float) -> Unit
     ): String {
@@ -101,18 +116,7 @@ class OpusMtTranslator(
                 "input_ids" to encIdsTensor,
                 "attention_mask" to encMaskTensor
             )
-            encResult = try {
-                encoderSession.run(encInputs)
-            } catch (t: Throwable) {
-                // If NNAPI encoder execution fails on device driver for dynamic seqLen, fall back cleanly to CPU
-                if (nnapiActive) {
-                    runCatching { encoderSession.close() }
-                    encoderSession = OnnxSessionFactory.createSession(encFile, useNnapi = false, lowRamMode = lowRamMode).first
-                    encoderSession.run(encInputs)
-                } else {
-                    throw t
-                }
-            }
+            encResult = encoderSession.run(encInputs)
             val encoderHiddenTensor = encResult[0] as OnnxTensor
             val estMax = (inputIds.size * 2 + 16).coerceIn(24, maxNewTokens)
 
@@ -124,7 +128,7 @@ class OpusMtTranslator(
                 maxNewTokens = estMax,
                 numBeams = numBeams,
                 lengthPenalty = 1.0f,
-                repetitionPenalty = 1.15f,
+                repetitionPenalty = repetitionPenalty,
                 isCancelled = isCancelled,
                 onStepProgress = { step, total ->
                     onProgress((step.toFloat() / total.toFloat()).coerceIn(0f, 0.98f))

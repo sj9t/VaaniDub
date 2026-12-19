@@ -161,4 +161,32 @@ class ModelDownloadManagerTest {
         assertTrue(storage.isInstalled(spec))
         assertEquals(payload.size.toLong(), File(dir, "model.onnx").length())
     }
+
+    @Test
+    fun `corrupt json config marks model uninstalled`() = runTest {
+        val spec = AiModelSpec(
+            id = "test-corrupt-json",
+            name = "Test Corrupt JSON",
+            category = ModelCategory.TRANSLATION,
+            description = "Test",
+            totalSizeMb = 1,
+            ramRequiredMb = 64,
+            qualityLabel = "Test",
+            languageLabel = "EN->HI",
+            licenseName = "Apache-2.0",
+            attribution = "Test",
+            archiveType = ArchiveType.RAW_FILE,
+            files = listOf(
+                ModelFileSpec("config.json", server.url("/config.json").toString(), 1_389L)
+            ),
+            primaryRelativePath = "config.json"
+        )
+
+        val dir = storage.modelDir(spec.id)
+        File(dir, "config.json").writeText("<html>502 Bad Gateway</html>")
+        assertFalse(storage.isInstalled(spec))
+
+        File(dir, "config.json").writeText("""{"model_type": "marian", "vocab_size": 61950}""")
+        assertTrue(storage.isInstalled(spec))
+    }
 }
