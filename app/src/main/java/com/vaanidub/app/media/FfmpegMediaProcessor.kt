@@ -390,27 +390,25 @@ object FfmpegMediaProcessor {
         }
 
         val targetFps = String.format(Locale.US, "%.2f", probeInfo.fps.coerceIn(15.0, 60.0))
-        val transcodeArgs = arrayOf(
-            "-y",
-            "-i", sourceMediaFile.absolutePath,
-            "-i", finalMixStereoWav.absolutePath,
-            "-map", "0:v:0",
-            "-map", "1:a:0",
-            "-c:v", "libopenh264",
-            "-pix_fmt", "yuv420p",
-            "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-            "-r", targetFps,
-            "-b:v", "4M",
-            "-c:a", "aac",
-            "-b:a", "192k",
-            "-movflags", "+faststart",
-            "-shortest",
-            outputFile.absolutePath
-        )
-        val transcodeSession = FFmpegKit.executeWithArguments(transcodeArgs)
-        val ok = ReturnCode.isSuccess(transcodeSession.returnCode) && outputFile.exists() && outputFile.length() > 1024L
-        if (!ok) outputFile.delete()
-        return ok to (transcodeSession.allLogsAsString ?: "")
+        for (encoderArgs in listOf(
+            listOf("-c:v", "libopenh264", "-pix_fmt", "yuv420p", "-b:v", "4M"),
+            listOf("-c:v", "mpeg4", "-pix_fmt", "yuv420p", "-q:v", "4")
+        )) {
+            val transcodeArgs = buildList {
+                addAll(listOf("-y", "-i", sourceMediaFile.absolutePath, "-i", finalMixStereoWav.absolutePath))
+                addAll(listOf("-map", "0:v:0", "-map", "1:a:0"))
+                addAll(encoderArgs)
+                addAll(listOf("-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2", "-r", targetFps))
+                addAll(listOf("-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-shortest"))
+                add(outputFile.absolutePath)
+            }.toTypedArray()
+            val transcodeSession = FFmpegKit.executeWithArguments(transcodeArgs)
+            if (ReturnCode.isSuccess(transcodeSession.returnCode) && outputFile.exists() && outputFile.length() > 1024L) {
+                return true to (transcodeSession.allLogsAsString ?: "")
+            }
+            outputFile.delete()
+        }
+        return false to "FFmpeg video transcode failed for libopenh264 and mpeg4"
     }
 
     private fun resampleStereoInterleaved(src: FloatArray, dstFrames: Int): FloatArray {

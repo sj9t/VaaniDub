@@ -42,7 +42,11 @@ object HindiConversationalPostProcessor {
         if (rawHindi.isBlank()) return ""
         var text = Normalizer.normalize(rawHindi, Normalizer.Form.NFKC)
             .replace("\u2581", " ")
+            .replace("\uFFFD", "")
             .trim()
+
+        text = TranslationValidator.sanitizeOutput(text)
+        if (text.isBlank()) return ""
 
         for ((pattern, replacement) in conversationalReplacements) {
             text = text.replace(pattern, replacement)

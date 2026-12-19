@@ -34,7 +34,21 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Run Unit Tests
+      - name: Download & Cache Real OPUS-MT EN->HI ONNX Model for Verification
+        run: |
+          mkdir -p "$RUNNER_TEMP/opus-mt-en-hi"
+          curl -fL "https://huggingface.co/Xenova/opus-mt-en-hi/resolve/main/onnx/encoder_model_quantized.onnx" -o "$RUNNER_TEMP/opus-mt-en-hi/encoder_model_quantized.onnx"
+          curl -fL "https://huggingface.co/Xenova/opus-mt-en-hi/resolve/main/onnx/decoder_model_quantized.onnx" -o "$RUNNER_TEMP/opus-mt-en-hi/decoder_model_quantized.onnx"
+          curl -fL "https://huggingface.co/Xenova/opus-mt-en-hi/resolve/main/source.spm" -o "$RUNNER_TEMP/opus-mt-en-hi/source.spm"
+          curl -fL "https://huggingface.co/Xenova/opus-mt-en-hi/resolve/main/vocab.json" -o "$RUNNER_TEMP/opus-mt-en-hi/vocab.json"
+          curl -fL "https://huggingface.co/Xenova/opus-mt-en-hi/resolve/main/config.json" -o "$RUNNER_TEMP/opus-mt-en-hi/config.json"
+          echo "VAANIDUB_OPUS_MODEL_DIR=$RUNNER_TEMP/opus-mt-en-hi" >> "$GITHUB_ENV"
+          echo "VAANIDUB_REQUIRE_REAL_MODEL=true" >> "$GITHUB_ENV"
+
+      - name: Run Real OPUS-MT EN->HI ONNX Verification Tests
+        run: gradle :translation-core:test --no-daemon
+
+      - name: Run App Unit & Integration Tests
         run: gradle testDebugUnitTest --no-daemon
 
       - name: Run Android Lint
@@ -65,10 +79,10 @@ jobs:
       - name: Package APKs & Checksums
         run: |
           mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk artifacts/VaaniDub-v1.0.5-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk artifacts/VaaniDub-v1.0.5-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk artifacts/VaaniDub-v1.0.6-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk artifacts/VaaniDub-v1.0.6-release.apk
           cd artifacts
-          sha256sum VaaniDub-v1.0.5-debug.apk VaaniDub-v1.0.5-release.apk > SHA256SUMS.txt
+          sha256sum VaaniDub-v1.0.6-debug.apk VaaniDub-v1.0.6-release.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Upload APK Artifacts
@@ -77,16 +91,16 @@ jobs:
           name: VaaniDub-APKs
           path: artifacts/
 
-      - name: Publish GitHub Release v1.0.5
+      - name: Publish GitHub Release v1.0.6
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.0.5 \
-            artifacts/VaaniDub-v1.0.5-debug.apk \
-            artifacts/VaaniDub-v1.0.5-release.apk \
+          gh release create v1.0.6 \
+            artifacts/VaaniDub-v1.0.6-debug.apk \
+            artifacts/VaaniDub-v1.0.6-release.apk \
             artifacts/SHA256SUMS.txt \
-            --title "VaaniDub v1.0.5 (Fast OPUS-MT Decoding, Self-Healing Model Check & Full Polish)" \
+            --title "VaaniDub v1.0.6 (Real ONNX-Verified EN->HI Translation, Validation & Pipeline Hardening)" \
             --notes "Requests only 'logits' from OPUS-MT decoder (skipping 24 unused KV cache tensor allocations per step), preserves checkpoint progress across process restarts, removes stale/corrupt JSON model files automatically during download/retry, prevents punctuation-only Whisper glitches, disables uninstalled speaker voice chips, reloads modified preview renders cleanly, and displays app version on Studio Home." \
             --target "${{ github.sha }}" || \
           gh release upload v1.0.3 \

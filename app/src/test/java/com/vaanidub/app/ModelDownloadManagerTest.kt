@@ -7,6 +7,7 @@ import com.vaanidub.app.domain.model.AiModelSpec
 import com.vaanidub.app.domain.model.ArchiveType
 import com.vaanidub.app.domain.model.ModelCategory
 import com.vaanidub.app.domain.model.ModelFileSpec
+import com.vaanidub.app.domain.model.ModelInstallState
 import kotlinx.coroutines.test.runTest
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -197,5 +198,35 @@ class ModelDownloadManagerTest {
         val repairRes = downloader.downloadModel(spec)
         assertTrue(repairRes.isSuccess)
         assertTrue(storage.isInstalled(spec))
+    }
+
+    @Test
+    fun `missing tokens txt in piper voice reports corrupted state`() {
+        val voiceSpec = AiModelSpec(
+            id = "test-piper-corrupt",
+            name = "Test Piper Voice",
+            category = ModelCategory.TTS,
+            description = "Test",
+            totalSizeMb = 21,
+            ramRequiredMb = 140,
+            qualityLabel = "INT8",
+            languageLabel = "Hindi",
+            licenseName = "MIT",
+            attribution = "Piper",
+            archiveType = ArchiveType.TAR_BZ2,
+            files = listOf(ModelFileSpec("voice.tar.bz2", "https://example.com/v.tar.bz2", 200_000L)),
+            primaryRelativePath = "voice/hi_IN-rohan-medium.onnx"
+        )
+        val dir = File(storage.modelDir(voiceSpec.id), "voice").apply { mkdirs() }
+        File(dir, "hi_IN-rohan-medium.onnx").writeBytes(ByteArray(150_000) { 1 })
+
+        val status = storage.getStatus(voiceSpec)
+        assertEquals(ModelInstallState.CORRUPTED, status.installState)
+        assertFalse(status.isInstalled)
+
+        File(dir, "tokens.txt").writeText("a 1\nb 2\nc 3\nd 4\ne 5\nf 6\ng 7\n")
+        val readyStatus = storage.getStatus(voiceSpec)
+        assertEquals(ModelInstallState.READY, readyStatus.installState)
+        assertTrue(readyStatus.isInstalled)
     }
 }

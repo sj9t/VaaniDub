@@ -8,6 +8,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import com.vaanidub.app.ai.asr.WhisperAsrEngine
+import com.vaanidub.app.ai.audio.AudioDspUtils
 import com.vaanidub.app.ai.audio.SpeechSeparationEngine
 import com.vaanidub.app.ai.audio.SpeechWindow
 import com.vaanidub.app.ai.audio.VadAndDiarizationEngine
@@ -137,9 +138,12 @@ class DubbingPipelineOrchestrator(
             var existingSegments = repository.getSegments(projectId)
 
             // --- STAGE 1: EXTRACT AUDIO ---
-            if (!wav16k.exists() || wav16k.length() <= 44L ||
-                (project.bgPreservationMode != BackgroundPreservationMode.OFF && (!wav44k.exists() || wav44k.length() <= 44L))
-            ) {
+            val wav16kValid = wav16k.exists() && wav16k.length() > 44L &&
+                runCatching { AudioDspUtils.readWavMetadata(wav16k).totalSamplesPerChannel > 0L }.getOrDefault(false)
+            val wav44kValid = project.bgPreservationMode == BackgroundPreservationMode.OFF ||
+                (wav44k.exists() && wav44k.length() > 44L &&
+                    runCatching { AudioDspUtils.readWavMetadata(wav44k).totalSamplesPerChannel > 0L }.getOrDefault(false))
+            if (!wav16kValid || !wav44kValid) {
                 checkCancelled()
                 updateBoth(projectId, PipelineStage.EXTRACTING_AUDIO, 0.2f, 0.04f, "Extracting 16 kHz speech & original audio tracks...")
                 if (!FfmpegMediaProcessor.extract16kMonoWav(sourceFile, wav16k)) {

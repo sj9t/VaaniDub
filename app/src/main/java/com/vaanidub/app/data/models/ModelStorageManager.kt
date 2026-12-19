@@ -6,6 +6,7 @@ import android.provider.OpenableColumns
 import com.vaanidub.app.domain.model.AiModelSpec
 import com.vaanidub.app.domain.model.ArchiveType
 import com.vaanidub.app.domain.model.InstalledModelStatus
+import com.vaanidub.app.domain.model.ModelInstallState
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
@@ -30,28 +31,53 @@ class ModelStorageManager(private val context: Context) {
         return if (spec.archiveType == ArchiveType.TAR_BZ2) primary.parentFile else modelDir(modelId)
     }
 
-    fun isInstalled(spec: AiModelSpec): Boolean {
+    fun verifyModel(spec: AiModelSpec): Pair<ModelInstallState, String?> {
+        val dir = File(modelsRootDir, spec.id)
+        val hasAnyFile = dir.exists() && dir.walkTopDown().any { it.isFile && it.length() > 0L }
+
         return when (spec.archiveType) {
-            ArchiveType.RAW_FILE -> spec.files.all { fileSpec ->
-                val f = File(modelDir(spec.id), fileSpec.relativePath)
-                if (!f.exists()) return@all false
-                val minExpected = if (fileSpec.approxBytes > 10_000L) {
-                    (fileSpec.approxBytes * 0.80).toLong()
-                } else {
-                    1L
+            ArchiveType.RAW_FILE -> {
+                if (!hasAnyFile) return ModelInstallState.NOT_DOWNLOADED to null
+                for (fileSpec in spec.files) {
+                    val f = File(dir, fileSpec.relativePath)
+                    if (!f.exists()) {
+                        return ModelInstallState.CORRUPTED to "Missing ${fileSpec.relativePath}"
+                    }
+                    val minExpected = if (fileSpec.approxBytes > 10_000L) {
+                        (fileSpec.approxBytes * 0.80).toLong()
+                    } else {
+                        1L
+                    }
+                    if (f.length() < minExpected) {
+                        return ModelInstallState.CORRUPTED to "Incomplete ${fileSpec.relativePath}"
+                    }
+                    if (fileSpec.relativePath.endsWith(".json", ignoreCase = true) && !isValidJsonFile(f)) {
+                        return ModelInstallState.CORRUPTED to "Corrupted JSON in ${fileSpec.relativePath}"
+                    }
                 }
-                if (f.length() < minExpected) return@all false
-                if (fileSpec.relativePath.endsWith(".json", ignoreCase = true) && !isValidJsonFile(f)) {
-                    return@all false
-                }
-                true
+                ModelInstallState.READY to null
             }
             ArchiveType.TAR_BZ2 -> {
+                if (!hasAnyFile) return ModelInstallState.NOT_DOWNLOADED to null
                 val primary = primaryModelFile(spec)
-                primary.exists() && primary.length() > 100_000L
+                if (!primary.exists() || primary.length() <= 100_000L) {
+                    return ModelInstallState.CORRUPTED to "Missing or truncated ${primary.name}"
+                }
+                val tokensFile = File(primary.parentFile, "tokens.txt")
+                if (!tokensFile.exists() || tokensFile.length() <= 20L) {
+                    return ModelInstallState.CORRUPTED to "Missing tokens.txt in voice package"
+                }
+                val jsonConfig = File(primary.parentFile, "${primary.name}.json")
+                if (jsonConfig.exists() && !isValidJsonFile(jsonConfig)) {
+                    return ModelInstallState.CORRUPTED to "Corrupted ${jsonConfig.name}"
+                }
+                ModelInstallState.READY to null
             }
         }
     }
+
+    fun isInstalled(spec: AiModelSpec): Boolean =
+        verifyModel(spec).first == ModelInstallState.READY
 
     fun diskSizeBytes(spec: AiModelSpec): Long {
         val dir = File(modelsRootDir, spec.id)
@@ -60,11 +86,15 @@ class ModelStorageManager(private val context: Context) {
     }
 
     fun getStatus(spec: AiModelSpec): InstalledModelStatus {
-        val installed = isInstalled(spec)
+        val (state, detail) = verifyModel(spec)
+        val installed = state == ModelInstallState.READY
+        val disk = diskSizeBytes(spec)
         return InstalledModelStatus(
             spec = spec,
             isInstalled = installed,
-            diskBytes = if (installed) diskSizeBytes(spec) else 0L
+            diskBytes = if (disk > 0L) disk else 0L,
+            installState = state,
+            statusDetail = detail
         )
     }
 

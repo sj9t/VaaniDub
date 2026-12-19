@@ -60,11 +60,22 @@ data class AiModelSpec(
     val defaultVoiceGender: String? = null
 )
 
+enum class ModelInstallState(val label: String) {
+    NOT_DOWNLOADED("Not Downloaded"),
+    DOWNLOADING("Downloading"),
+    VERIFYING("Verifying"),
+    READY("Ready"),
+    CORRUPTED("Corrupted"),
+    INIT_FAILED("Initialization Failed")
+}
+
 data class InstalledModelStatus(
     val spec: AiModelSpec,
     val isInstalled: Boolean,
     val diskBytes: Long,
-    val isCustomImported: Boolean = false
+    val isCustomImported: Boolean = false,
+    val installState: ModelInstallState = if (isInstalled) ModelInstallState.READY else ModelInstallState.NOT_DOWNLOADED,
+    val statusDetail: String? = null
 )
 
 @Serializable

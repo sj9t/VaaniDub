@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vaanidub.app.domain.model.InstalledModelStatus
 import com.vaanidub.app.domain.model.ModelCategory
+import com.vaanidub.app.domain.model.ModelInstallState
 import com.vaanidub.app.ui.state.DubbingViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -188,6 +189,19 @@ private fun ModelCard(
                 AssistChip(onClick = {}, label = { Text("${spec.totalSizeMb} MB") })
                 AssistChip(onClick = {}, label = { Text("~${spec.ramRequiredMb} MB RAM") })
                 AssistChip(onClick = {}, label = { Text(spec.licenseName) })
+                val chipState = when {
+                    downloadProgress != null && downloadError.isNullOrBlank() -> ModelInstallState.DOWNLOADING
+                    else -> status.installState
+                }
+                AssistChip(onClick = {}, label = { Text(chipState.label) })
+            }
+            if (status.installState == ModelInstallState.CORRUPTED && !status.statusDetail.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    "Model corrupted: ${status.statusDetail}",
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.labelMedium
+                )
             }
             Text(
                 "${spec.languageLabel} • ${spec.qualityLabel} • ${spec.attribution}",
@@ -245,6 +259,14 @@ private fun ModelCard(
                             OutlinedButton(onClick = onDelete) {
                                 Text("Delete")
                             }
+                        }
+                    }
+                    status.installState == ModelInstallState.CORRUPTED -> {
+                        Button(onClick = onDownload, modifier = Modifier.weight(1f)) {
+                            Text("Repair / Re-download")
+                        }
+                        OutlinedButton(onClick = onDelete) {
+                            Text("Delete")
                         }
                     }
                     else -> {

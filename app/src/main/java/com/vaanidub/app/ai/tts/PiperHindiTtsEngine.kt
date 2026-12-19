@@ -78,14 +78,10 @@ class PiperHindiTtsEngine(
             return TtsSynthesisResult(outputWavFile, 200L, baseSpeed, sr)
         }
 
-        val phonemes = phonemizeHindi(cleanText)
-        if (phonemes.isEmpty() || phonemes.all { it.isEmpty() }) {
-            throw IllegalStateException("Hindi phonemizer returned empty phonemes for: ${cleanText.take(40)}")
-        }
-
-        // Pass 1: Synthesize at user base speed
+        // Pass 1: Synthesize at user base speed (chunked cleanly for long Hindi paragraphs)
         val pass1Speed = baseSpeed.coerceIn(0.75f, 1.50f)
-        val pass1 = generateAudio(phonemes, pass1Speed)
+        val sentences = splitLongHindiText(cleanText)
+        val pass1 = generateAudioForSentences(sentences, pass1Speed)
         val sr = pass1.sampleRate.coerceAtLeast(22050)
         if (pass1.samples.isEmpty()) {
             throw IllegalStateException("Piper TTS returned 0 audio samples for: ${cleanText.take(40)}")
@@ -106,7 +102,7 @@ class PiperHindiTtsEngine(
                 autoMatchDuration = true
             )
             if (abs(desiredRatio - pass1Speed) >= 0.09f) {
-                val pass2 = generateAudio(phonemes, desiredRatio)
+                val pass2 = generateAudioForSentences(sentences, desiredRatio)
                 val p2Dur = ((pass2.samples.size * 1000L) / sr).coerceAtLeast(1L)
                 if (p2Dur > 0L) {
                     finalSamples = pass2.samples
@@ -127,6 +123,64 @@ class PiperHindiTtsEngine(
             appliedSpeed = finalSpeed,
             sampleRate = sr
         )
+    }
+
+    private data class SynthesizedBuffer(
+        val samples: FloatArray,
+        val sampleRate: Int
+    )
+
+    private fun generateAudioForSentences(chunks: List<String>, speed: Float): SynthesizedBuffer {
+        if (chunks.size <= 1) {
+            val singleText = chunks.firstOrNull().orEmpty()
+            val phonemes = phonemizeHindi(singleText)
+            if (phonemes.isEmpty() || phonemes.all { it.isEmpty() }) {
+                throw IllegalStateException("Hindi phonemizer returned empty phonemes for: ${singleText.take(40)}")
+            }
+            val audio = generateAudio(phonemes, speed)
+            return SynthesizedBuffer(audio.samples, audio.sampleRate)
+        }
+
+        val combined = ArrayList<FloatArray>(chunks.size * 2)
+        var detectedRate = tts.sampleRate().coerceAtLeast(22050)
+        for ((idx, chunk) in chunks.withIndex()) {
+            val phonemes = phonemizeHindi(chunk)
+            if (phonemes.isEmpty() || phonemes.all { it.isEmpty() }) continue
+            val audio = generateAudio(phonemes, speed)
+            if (audio.samples.isNotEmpty()) {
+                detectedRate = audio.sampleRate.coerceAtLeast(22050)
+                combined.add(audio.samples)
+                if (idx < chunks.lastIndex) {
+                    combined.add(FloatArray((detectedRate * 0.08f).toInt()))
+                }
+            }
+        }
+        val totalLen = combined.sumOf { it.size }
+        val merged = FloatArray(totalLen)
+        var pos = 0
+        for (buf in combined) {
+            System.arraycopy(buf, 0, merged, pos, buf.size)
+            pos += buf.size
+        }
+        return SynthesizedBuffer(merged, detectedRate)
+    }
+
+    private fun splitLongHindiText(text: String, maxChars: Int = 200): List<String> {
+        if (text.length <= maxChars) return listOf(text)
+        val raw = text.split(Regex("(?<=[.?!])\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+        if (raw.isEmpty()) return listOf(text)
+        val out = ArrayList<String>()
+        val cur = StringBuilder()
+        for (part in raw) {
+            if (cur.isNotEmpty() && cur.length + part.length + 1 > maxChars) {
+                out.add(cur.toString().trim())
+                cur.clear()
+            }
+            if (cur.isNotEmpty()) cur.append(' ')
+            cur.append(part)
+        }
+        if (cur.isNotEmpty()) out.add(cur.toString().trim())
+        return out
     }
 
     private fun generateAudio(phonemes: Array<IntArray>, speed: Float) =

@@ -22,4 +22,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "VaaniDub"
-include(":app")
+include(":app", ":translation-core")

@@ -1,7 +1,6 @@
 package com.vaanidub.app.ai.tokenizer
 
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.io.File
@@ -37,7 +36,7 @@ class SentencePieceUnigramTokenizer(
         val mutableVocab = HashMap<String, Int>(vocabJson.size)
         var maxId = 0
         for ((k, v) in vocabJson) {
-            val id = v.jsonPrimitive.int
+            val id = v.jsonPrimitive.content.toIntOrNull() ?: continue
             mutableVocab[k] = id
             if (id > maxId) maxId = id
         }
@@ -95,6 +94,7 @@ class SentencePieceUnigramTokenizer(
         }
         return sb.toString()
             .replace(WHITESPACE_MARKER, ' ')
+            .replace("\uFFFD", "")
             .trim()
     }
 
@@ -289,7 +289,7 @@ class SentencePieceUnigramTokenizer(
         private const val UNK_PENALTY = -100f
         private val MULTI_SPACE_REGEX = Regex("\\s+")
 
-        internal fun encodeFromPieceScores(
+        fun encodeFromPieceScores(
             text: String,
             scores: Map<String, Float>,
             vocab: Map<String, Int>,

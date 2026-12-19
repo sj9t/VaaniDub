@@ -39,8 +39,8 @@ android {
         applicationId = "com.vaanidub.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.0.5"
+        versionCode = 8
+        versionName = "1.0.6"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -163,6 +163,7 @@ ksp {
 }
 
 dependencies {
+    implementation(project(":translation-core"))
     implementation(files("libs/$sherpaAarName"))
 
     implementation(libs.androidx.core.ktx)
