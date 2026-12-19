@@ -94,7 +94,7 @@ class DubbingPipelineOrchestrator(
     ): Result<DubbingProject> {
         cancelRequested.set(false)
         val initialProject = repository.getProject(projectId)
-            ?: return@withContext Result.failure(IllegalArgumentException("Project not found: $projectId"))
+            ?: return Result.failure(IllegalArgumentException("Project not found: $projectId"))
         val settings = preferences.settingsFlow.first()
 
         val projectDir = File(appContext.filesDir, "projects/$projectId").apply { mkdirs() }
@@ -103,10 +103,10 @@ class DubbingPipelineOrchestrator(
             val msg = "Source media file missing: ${sourceFile.name}"
             repository.updateProgress(projectId, PipelineStage.FAILED, 0f, 0f, msg, msg)
             emitSnapshot(projectId, PipelineStage.FAILED, 0f, 0f, msg, isRunning = false, error = msg)
-            return@withContext Result.failure(IOException(msg))
+            return Result.failure(IOException(msg))
         }
 
-        try {
+        return try {
             val probe = FfmpegMediaProcessor.probeMedia(sourceFile)
             if (!probe.hasAudio) {
                 throw IOException("Selected media has no audio track to dub.")
@@ -273,7 +273,7 @@ class DubbingPipelineOrchestrator(
                 )
                 repository.saveProject(paused)
                 emitSnapshot(projectId, PipelineStage.PAUSED, 1f, 0.48f, "Transcription complete", isRunning = false, canResume = true)
-                return@withContext Result.success(paused)
+                return Result.success(paused)
             }
 
             // --- STAGE 5: OFFLINE ENGLISH -> HINDI TRANSLATION ---
