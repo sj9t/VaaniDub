@@ -8,27 +8,30 @@ import java.text.Normalizer
  */
 object HindiConversationalPostProcessor {
 
+    private fun hindiPhrase(phrase: String): Regex =
+        Regex("(?<=^|\\s)${Regex.escape(phrase)}(?=$|[\\s,।.?!:;])")
+
     private val conversationalReplacements = listOf(
         // Remove awkward literal artifacts & stiff bureaucratic constructions
-        Regex("\\s+([,।?!:;])") to "$1",
+        Regex("\\s+([,।.?!:;])") to "$1",
         Regex("([।?!])([^\\s\"'\\)])") to "$1 $2",
-        Regex("\\bकृपया करके\\b") to "कृपया",
-        Regex("\\bइस बात को ध्यान में रखते हुए कि\\b") to "क्योंकि",
-        Regex("\\bइस तथ्य के बावजूद कि\\b") to "भले ही",
-        Regex("\\bअतः\\b") to "इसलिए",
-        Regex("\\bपरंतु\\b") to "लेकिन",
-        Regex("\\bकिंतु\\b") to "मगर",
-        Regex("\\bतथा\\b") to "और",
-        Regex("\\bएवं\\b") to "और",
-        Regex("\\bयद्यपि\\b") to "हालांकि",
-        Regex("\\bतथापि\\b") to "फिर भी",
-        Regex("\\bअत्यंत\\b") to "बहुत",
-        Regex("\\bशीघ्र ही\\b") to "जल्दी ही",
-        Regex("\\bअवश्य\\b") to "ज़रूर",
-        Regex("\\bनिश्चित रूप से\\b") to "बिल्कुल",
-        Regex("\\bक्षमा करें\\b") to "माफ़ कीजिए",
-        Regex("\\bधन्यवाद देता हूँ\\b") to "शुक्रिया",
-        Regex("\\bक्या आप मुझे बता सकते हैं\\b") to "क्या आप बता सकते हैं"
+        hindiPhrase("कृपया करके") to "कृपया",
+        hindiPhrase("इस बात को ध्यान में रखते हुए कि") to "क्योंकि",
+        hindiPhrase("इस तथ्य के बावजूद कि") to "भले ही",
+        hindiPhrase("अतः") to "इसलिए",
+        hindiPhrase("परंतु") to "लेकिन",
+        hindiPhrase("किंतु") to "मगर",
+        hindiPhrase("तथा") to "और",
+        hindiPhrase("एवं") to "और",
+        hindiPhrase("यद्यपि") to "हालांकि",
+        hindiPhrase("तथापि") to "फिर भी",
+        hindiPhrase("अत्यंत") to "बहुत",
+        hindiPhrase("शीघ्र ही") to "जल्दी ही",
+        hindiPhrase("अवश्य") to "ज़रूर",
+        hindiPhrase("निश्चित रूप से") to "बिल्कुल",
+        hindiPhrase("क्षमा करें") to "माफ़ कीजिए",
+        hindiPhrase("धन्यवाद देता हूँ") to "शुक्रिया",
+        hindiPhrase("क्या आप मुझे बता सकते हैं") to "क्या आप बता सकते हैं"
     )
 
     private val multiSpace = Regex("\\s+")
