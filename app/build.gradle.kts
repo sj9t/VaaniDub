@@ -196,7 +196,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     implementation(libs.onnxruntime.android)
-    implementation(libs.ffmpeg.kit.16kb)
+    implementation(libs.ffmpegkit)
     implementation(libs.piper.phonemize)
     implementation(libs.commons.compress)
 
