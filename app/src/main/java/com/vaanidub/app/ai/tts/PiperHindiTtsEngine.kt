@@ -79,11 +79,22 @@ class PiperHindiTtsEngine(
         }
 
         val phonemes = phonemizeHindi(cleanText)
+        if (phonemes.isEmpty() || phonemes.all { it.isEmpty() }) {
+            val sr = tts.sampleRate().coerceAtLeast(22050)
+            val silence = FloatArray((sr * 0.25f).toInt())
+            AudioDspUtils.writeFloatWav16Bit(outputWavFile, silence, sr)
+            return TtsSynthesisResult(outputWavFile, 250L, baseSpeed, sr)
+        }
 
         // Pass 1: Synthesize at user base speed
         val pass1Speed = baseSpeed.coerceIn(0.75f, 1.50f)
         val pass1 = generateAudio(phonemes, pass1Speed)
         val sr = pass1.sampleRate.coerceAtLeast(22050)
+        if (pass1.samples.isEmpty()) {
+            val silence = FloatArray((sr * 0.25f).toInt())
+            AudioDspUtils.writeFloatWav16Bit(outputWavFile, silence, sr)
+            return TtsSynthesisResult(outputWavFile, 250L, pass1Speed, sr)
+        }
         val pass1DurMs = ((pass1.samples.size * 1000L) / sr).coerceAtLeast(1L)
 
         // Pass 2: If auto duration matching is enabled and drift > 12%, re-synthesize with

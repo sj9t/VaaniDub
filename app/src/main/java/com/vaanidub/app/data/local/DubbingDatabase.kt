@@ -139,6 +139,9 @@ interface ProjectDao {
 
     @Query("DELETE FROM projects WHERE id = :id")
     suspend fun deleteProject(id: String)
+
+    @Query("SELECT * FROM projects")
+    suspend fun getAllProjects(): List<ProjectEntity>
 }
 
 @Dao
@@ -382,6 +385,32 @@ class DubbingRepository(private val db: DubbingDatabase) {
 
     suspend fun deleteProject(projectId: String) {
         db.projectDao().deleteProject(projectId)
+    }
+
+    suspend fun recoverInterruptedProjectsOnStartup() {
+        val activeStages = setOf(
+            PipelineStage.EXTRACTING_AUDIO.name,
+            PipelineStage.VAD_SEGMENTATION.name,
+            PipelineStage.SPEAKER_DIARIZATION.name,
+            PipelineStage.TRANSCRIBING.name,
+            PipelineStage.TRANSLATING.name,
+            PipelineStage.SYNTHESIZING_TTS.name,
+            PipelineStage.MIXING_AND_RENDERING.name
+        )
+        val now = System.currentTimeMillis()
+        for (p in db.projectDao().getAllProjects()) {
+            if (p.stage in activeStages) {
+                db.projectDao().updateProgress(
+                    id = p.id,
+                    stage = PipelineStage.PAUSED.name,
+                    stageProg = 0f,
+                    overallProg = p.overallProgress,
+                    msg = "Interrupted by app restart — tap Resume to continue",
+                    err = null,
+                    updatedAt = now
+                )
+            }
+        }
     }
 
     fun observeSegments(projectId: String): Flow<List<DialogueSegment>> =

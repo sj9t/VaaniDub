@@ -85,8 +85,9 @@ fun TranscriptionScreen(
                 )
                 Spacer(Modifier.height(16.dp))
                 Button(onClick = {
-                    viewModel.startOrResumePipeline(projectId, PipelineRunMode.TRANSCRIBE_ONLY)
-                    onOpenProgress()
+                    if (viewModel.startOrResumePipeline(projectId, PipelineRunMode.TRANSCRIBE_ONLY)) {
+                        onOpenProgress()
+                    }
                 }) {
                     Text("Run English Transcription")
                 }
@@ -139,8 +140,9 @@ fun TranscriptionScreen(
             ) {
                 OutlinedButton(
                     onClick = {
-                        viewModel.startOrResumePipeline(projectId, PipelineRunMode.TRANSCRIBE_ONLY)
-                        onOpenProgress()
+                        if (viewModel.startOrResumePipeline(projectId, PipelineRunMode.TRANSCRIBE_ONLY)) {
+                            onOpenProgress()
+                        }
                     },
                     modifier = Modifier.weight(1f)
                 ) {

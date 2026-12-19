@@ -170,8 +170,9 @@ fun LanguageConfigScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = {
-                            viewModel.startOrResumePipeline(projectId, PipelineRunMode.FULL_AUTO)
-                            onStartFullDub()
+                            if (viewModel.startOrResumePipeline(projectId, PipelineRunMode.FULL_AUTO)) {
+                                onStartFullDub()
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -179,8 +180,9 @@ fun LanguageConfigScreen(
                     }
                     OutlinedButton(
                         onClick = {
-                            viewModel.startOrResumePipeline(projectId, PipelineRunMode.TRANSCRIBE_ONLY)
-                            onStartFullDub()
+                            if (viewModel.startOrResumePipeline(projectId, PipelineRunMode.TRANSCRIBE_ONLY)) {
+                                onStartFullDub()
+                            }
                         },
                         modifier = Modifier.fillMaxWidth()
                     ) {

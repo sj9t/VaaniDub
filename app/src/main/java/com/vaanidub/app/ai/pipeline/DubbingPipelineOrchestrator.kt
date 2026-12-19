@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -55,6 +57,7 @@ class DubbingPipelineOrchestrator(
     private val _runtime = MutableStateFlow(PipelineRuntimeSnapshot())
     val runtime: StateFlow<PipelineRuntimeSnapshot> = _runtime.asStateFlow()
 
+    private val pipelineMutex = Mutex()
     private val cancelRequested = AtomicBoolean(false)
 
     @Volatile
@@ -76,6 +79,19 @@ class DubbingPipelineOrchestrator(
         projectId: String,
         mode: PipelineRunMode = PipelineRunMode.FULL_AUTO
     ): Result<DubbingProject> = withContext(Dispatchers.IO) {
+        if (pipelineMutex.isLocked) {
+            cancelRequested.set(true)
+            activeWhisper?.abort()
+        }
+        pipelineMutex.withLock {
+            runProjectLocked(projectId, mode)
+        }
+    }
+
+    private suspend fun runProjectLocked(
+        projectId: String,
+        mode: PipelineRunMode
+    ): Result<DubbingProject> {
         cancelRequested.set(false)
         val initialProject = repository.getProject(projectId)
             ?: return@withContext Result.failure(IllegalArgumentException("Project not found: $projectId"))
@@ -122,7 +138,7 @@ class DubbingPipelineOrchestrator(
                     throw IOException("FFmpeg failed to extract 16 kHz audio track.")
                 }
                 if (project.bgPreservationMode != BackgroundPreservationMode.OFF) {
-                    FfmpegMediaProcessor.extract44kMonoWav(sourceFile, wav44k)
+                    FfmpegMediaProcessor.extract44kStereoWav(sourceFile, wav44k)
                 }
                 updateBoth(projectId, PipelineStage.EXTRACTING_AUDIO, 1f, 0.10f, "Audio extraction complete")
             }
@@ -404,7 +420,9 @@ class DubbingPipelineOrchestrator(
                 val gtcrnSpec = ModelCatalog.findById(ModelCatalog.MODEL_GTCRN_DENOISER)
                 val gtcrnFile = gtcrnSpec?.let { storageManager.primaryModelFile(it) }?.takeIf { it.exists() }
                 val separatedWav = File(projectDir, "background_residual.wav")
-                if (gtcrnFile != null) {
+                if (separatedWav.exists() && separatedWav.length() > 44L) {
+                    backgroundTrackFile = separatedWav
+                } else if (gtcrnFile != null) {
                     updateBoth(projectId, PipelineStage.MIXING_AND_RENDERING, 0.45f, 0.91f, "Separating background music & SFX (GTCRN)...")
                     val sepOk = SpeechSeparationEngine.extractBackgroundResidualWav(
                         input16kMonoWav = wav16k,
@@ -416,13 +434,15 @@ class DubbingPipelineOrchestrator(
                             emitSnapshot(projectId, PipelineStage.MIXING_AND_RENDERING, 0.45f + p * 0.25f, 0.91f + p * 0.03f, "Isolating background music...", isRunning = true)
                         }
                     )
-                    if (sepOk && separatedWav.exists()) {
+                    if (sepOk && separatedWav.exists() && separatedWav.length() > 44L) {
                         backgroundTrackFile = separatedWav
+                    } else {
+                        separatedWav.delete()
                     }
                 }
             }
             if (backgroundTrackFile == null && project.bgPreservationMode != BackgroundPreservationMode.OFF) {
-                backgroundTrackFile = wav44k.takeIf { it.exists() }
+                backgroundTrackFile = wav44k.takeIf { it.exists() && it.length() > 44L }
             }
 
             checkCancelled()
@@ -435,13 +455,13 @@ class DubbingPipelineOrchestrator(
                 probeInfo = probe,
                 dialogueTimelineWav = dialogueWav,
                 backgroundWav = backgroundTrackFile,
-                segments = existingSegments,
                 bgMode = project.bgPreservationMode,
                 voiceVolume = project.voiceVolume,
                 backgroundVolume = project.backgroundVolume,
                 outputFile = outputMedia
             )
             if (!renderOk) {
+                outputMedia.delete()
                 throw IOException("FFmpeg export failed: ${ffmpegLog.takeLast(400)}")
             }
 

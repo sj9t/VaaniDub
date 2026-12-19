@@ -86,19 +86,31 @@ object AudioDspUtils {
      */
     fun readWavSlice16kFloat(wavFile: File, startMs: Long, endMs: Long): FloatArray {
         val meta = readWavMetadata(wavFile)
+        val totalFrames = meta.totalSamplesPerChannel
+        val startFrame = ((startMs * meta.sampleRate) / 1000L).coerceIn(0L, totalFrames)
+        val endFrame = ((endMs * meta.sampleRate) / 1000L).coerceIn(startFrame, totalFrames)
+        return readWavSliceByFrameRange(wavFile, meta, startFrame, endFrame)
+    }
+
+    fun readWavSliceByFrameRange(
+        wavFile: File,
+        meta: WavMetadata,
+        startFrame: Long,
+        endFrame: Long
+    ): FloatArray {
         val bytesPerFrame = meta.channels * (meta.bitsPerSample / 8)
         if (bytesPerFrame <= 0) return FloatArray(0)
 
         val totalFrames = meta.dataSizeBytes / bytesPerFrame
-        val startFrame = ((startMs * meta.sampleRate) / 1000L).coerceIn(0L, totalFrames)
-        val endFrame = ((endMs * meta.sampleRate) / 1000L).coerceIn(startFrame, totalFrames)
-        val frameCount = (endFrame - startFrame).toInt()
+        val safeStart = startFrame.coerceIn(0L, totalFrames)
+        val safeEnd = endFrame.coerceIn(safeStart, totalFrames)
+        val frameCount = (safeEnd - safeStart).toInt()
         if (frameCount <= 0) return FloatArray(0)
 
         val byteCount = frameCount * bytesPerFrame
         val raw = ByteArray(byteCount)
         RandomAccessFile(wavFile, "r").use { raf ->
-            raf.seek(meta.dataOffset + startFrame * bytesPerFrame)
+            raf.seek(meta.dataOffset + safeStart * bytesPerFrame)
             raf.readFully(raw)
         }
 

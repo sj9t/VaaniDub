@@ -6,6 +6,9 @@ import android.provider.OpenableColumns
 import com.vaanidub.app.domain.model.AiModelSpec
 import com.vaanidub.app.domain.model.ArchiveType
 import com.vaanidub.app.domain.model.InstalledModelStatus
+import org.apache.commons.compress.archivers.tar.TarArchiveInputStream
+import org.apache.commons.compress.compressors.bzip2.BZip2CompressorInputStream
+import java.io.BufferedInputStream
 import java.io.File
 
 class ModelStorageManager(private val context: Context) {
@@ -20,8 +23,8 @@ class ModelStorageManager(private val context: Context) {
 
     fun resolveInstalledDirOrFile(modelId: String): File? {
         val spec = ModelCatalog.findById(modelId) ?: return null
+        if (!isInstalled(spec)) return null
         val primary = primaryModelFile(spec)
-        if (!primary.exists() || primary.length() <= 0L) return null
         return if (spec.archiveType == ArchiveType.TAR_BZ2) primary.parentFile else modelDir(modelId)
     }
 
@@ -29,11 +32,17 @@ class ModelStorageManager(private val context: Context) {
         return when (spec.archiveType) {
             ArchiveType.RAW_FILE -> spec.files.all { fileSpec ->
                 val f = File(modelDir(spec.id), fileSpec.relativePath)
-                f.exists() && f.length() > 0L
+                if (!f.exists()) return@all false
+                val minExpected = if (fileSpec.approxBytes > 10_000L) {
+                    (fileSpec.approxBytes * 0.80).toLong()
+                } else {
+                    1L
+                }
+                f.length() >= minExpected
             }
             ArchiveType.TAR_BZ2 -> {
                 val primary = primaryModelFile(spec)
-                primary.exists() && primary.length() > 0L
+                primary.exists() && primary.length() > 100_000L
             }
         }
     }
@@ -72,6 +81,26 @@ class ModelStorageManager(private val context: Context) {
 
     fun importLocalFileForModel(modelId: String, uri: Uri): Boolean {
         val spec = ModelCatalog.findById(modelId) ?: return false
+        val destDir = modelDir(spec.id)
+        val displayName = queryDisplayName(uri)?.lowercase().orEmpty()
+
+        if (spec.archiveType == ArchiveType.TAR_BZ2 &&
+            (displayName.endsWith(".tar.bz2") || displayName.endsWith(".tbz2"))
+        ) {
+            val tmpArchive = File(destDir, "import_archive.tar.bz2")
+            return try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    tmpArchive.outputStream().use { output -> input.copyTo(output, bufferSize = 64 * 1024) }
+                } ?: return false
+                extractTarBz2Safely(tmpArchive, destDir)
+                tmpArchive.delete()
+                isInstalled(spec)
+            } catch (_: Exception) {
+                tmpArchive.delete()
+                false
+            }
+        }
+
         val target = primaryModelFile(spec)
         target.parentFile?.mkdirs()
         val tmp = File(target.parentFile, "${target.name}.import.tmp")
@@ -92,6 +121,38 @@ class ModelStorageManager(private val context: Context) {
         } catch (_: Exception) {
             tmp.delete()
             false
+        }
+    }
+
+    fun extractTarBz2Safely(archiveFile: File, destDir: File, isCancelled: () -> Boolean = { false }) {
+        val canonicalDest = destDir.canonicalFile
+        BufferedInputStream(archiveFile.inputStream(), 64 * 1024).use { bis ->
+            BZip2CompressorInputStream(bis).use { bzis ->
+                TarArchiveInputStream(bzis).use { tis ->
+                    var entry = tis.nextEntry
+                    val buffer = ByteArray(64 * 1024)
+                    while (entry != null) {
+                        if (isCancelled()) throw java.io.IOException("Extraction cancelled")
+                        val outFile = File(canonicalDest, entry.name).canonicalFile
+                        if (!outFile.path.startsWith(canonicalDest.path + File.separator)) {
+                            throw SecurityException("Blocked unsafe tar entry: ${entry.name}")
+                        }
+                        if (entry.isDirectory) {
+                            outFile.mkdirs()
+                        } else {
+                            outFile.parentFile?.mkdirs()
+                            outFile.outputStream().use { out ->
+                                while (true) {
+                                    val n = tis.read(buffer)
+                                    if (n <= 0) break
+                                    out.write(buffer, 0, n)
+                                }
+                            }
+                        }
+                        entry = tis.nextEntry
+                    }
+                }
+            }
         }
     }
 

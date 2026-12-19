@@ -76,6 +76,9 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
     private val _isVoiceTesting = MutableStateFlow(false)
     val isVoiceTesting: StateFlow<Boolean> = _isVoiceTesting.asStateFlow()
 
+    private val _isStarterPackDownloading = MutableStateFlow(false)
+    val isStarterPackDownloading: StateFlow<Boolean> = _isStarterPackDownloading.asStateFlow()
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events = _events.asSharedFlow()
 
@@ -161,6 +164,8 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private suspend fun createProjectFromUri(uri: Uri): Result<DubbingProject> {
+        val projectId = UUID.randomUUID().toString()
+        val projectDir = File(app.filesDir, "projects/$projectId")
         return runCatching {
             val displayName = storage.queryDisplayName(uri) ?: "media_${System.currentTimeMillis()}.mp4"
             val ext = displayName.substringAfterLast('.', "mp4").lowercase()
@@ -168,8 +173,7 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
                 "Unsupported format '.$ext'. Supported: MP4, MKV, MOV, AVI, MP3, WAV, M4A"
             }
 
-            val projectId = UUID.randomUUID().toString()
-            val projectDir = File(app.filesDir, "projects/$projectId").apply { mkdirs() }
+            projectDir.mkdirs()
             val destFile = File(projectDir, "source.$ext")
 
             app.contentResolver.openInputStream(uri)?.use { input ->
@@ -178,8 +182,13 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
                 }
             } ?: error("Cannot read selected file URI")
 
+            require(destFile.exists() && destFile.length() > 128L) {
+                "Selected file is empty or unreadable."
+            }
+
             val probe = FfmpegMediaProcessor.probeMedia(destFile)
-            require(probe.hasAudio) { "Selected file contains no audio stream." }
+            require(probe.hasAudio) { "Selected file contains no audio stream or is corrupted." }
+            require(probe.durationMs > 0L) { "Could not read media duration — file may be corrupted." }
 
             val curSettings = preferences.settingsFlow.first()
             val now = System.currentTimeMillis()
@@ -216,13 +225,27 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
             )
             repository.saveProject(project)
             project
+        }.onFailure {
+            projectDir.deleteRecursively()
         }
     }
 
     fun updateProjectConfig(projectId: String, transform: (DubbingProject) -> DubbingProject) {
         viewModelScope.launch {
             val current = repository.getProject(projectId) ?: return@launch
-            repository.saveProject(transform(current).copy(updatedAtMs = System.currentTimeMillis()))
+            val updated = transform(current).copy(updatedAtMs = System.currentTimeMillis())
+            repository.saveProject(updated)
+
+            if (kotlin.math.abs(updated.baseSpeed - current.baseSpeed) >= 0.01f ||
+                updated.autoMatchDuration != current.autoMatchDuration
+            ) {
+                val segs = repository.getSegments(projectId)
+                for (seg in segs) {
+                    if (seg.isSynthesized) {
+                        repository.saveSegment(seg.copy(isSynthesized = false))
+                    }
+                }
+            }
         }
     }
 
@@ -261,6 +284,10 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
 
     fun retranslateSingleSegment(segment: DialogueSegment) {
         viewModelScope.launch {
+            if (orchestrator.runtime.value.isRunning) {
+                _events.tryEmit("Pause or wait for the active dubbing job before re-translating")
+                return@launch
+            }
             val s = settings.value
             val trDir = storage.resolveInstalledDirOrFile(s.selectedTranslatorModelId)
             if (trDir == null) {
@@ -357,12 +384,13 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun startOrResumePipeline(projectId: String, mode: PipelineRunMode = PipelineRunMode.FULL_AUTO) {
+    fun startOrResumePipeline(projectId: String, mode: PipelineRunMode = PipelineRunMode.FULL_AUTO): Boolean {
         if (!isCorePipelineReady()) {
             _events.tryEmit("Please download Whisper, OPUS-MT, and a Hindi Voice in Models tab first")
-            return
+            return false
         }
         DubbingForegroundService.startProject(app, projectId, mode)
+        return true
     }
 
     fun cancelOrPausePipeline() {
@@ -371,6 +399,7 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
 
     fun downloadModel(spec: AiModelSpec) {
         viewModelScope.launch {
+            downloader.clearError(spec.id)
             val res = downloader.downloadModel(spec)
             refreshModelStatuses()
             res.onSuccess {
@@ -384,19 +413,26 @@ class DubbingViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun downloadStarterBundle() {
+        if (_isStarterPackDownloading.value) return
         viewModelScope.launch {
-            for (id in ModelCatalog.starterBundleIds()) {
-                val spec = ModelCatalog.findById(id) ?: continue
-                if (!storage.isInstalled(spec)) {
-                    val res = downloader.downloadModel(spec)
-                    refreshModelStatuses()
-                    if (res.isFailure) {
-                        _events.tryEmit("Stopped starter pack on ${spec.name}: ${res.exceptionOrNull()?.message}")
-                        return@launch
+            _isStarterPackDownloading.value = true
+            try {
+                for (id in ModelCatalog.starterBundleIds()) {
+                    val spec = ModelCatalog.findById(id) ?: continue
+                    if (!storage.isInstalled(spec)) {
+                        downloader.clearError(spec.id)
+                        val res = downloader.downloadModel(spec)
+                        refreshModelStatuses()
+                        if (res.isFailure) {
+                            _events.tryEmit("Stopped starter pack on ${spec.name}: ${res.exceptionOrNull()?.message}")
+                            return@launch
+                        }
                     }
                 }
+                _events.tryEmit("All Starter AI Models installed — 100% offline ready!")
+            } finally {
+                _isStarterPackDownloading.value = false
             }
-            _events.tryEmit("All Starter AI Models installed — 100% offline ready!")
         }
     }
 

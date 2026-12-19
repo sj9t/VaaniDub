@@ -2,6 +2,7 @@ package com.vaanidub.app.media
 
 import com.vaanidub.app.domain.model.DialogueSegment
 import java.io.File
+import java.util.Locale
 
 object SrtSubtitleExporter {
 
@@ -56,6 +57,6 @@ object SrtSubtitleExporter {
         val minutes = (safe % 3_600_000L) / 60_000L
         val seconds = (safe % 60_000L) / 1_000L
         val millis = safe % 1_000L
-        return String.format("%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
+        return String.format(Locale.US, "%02d:%02d:%02d,%03d", hours, minutes, seconds, millis)
     }
 }

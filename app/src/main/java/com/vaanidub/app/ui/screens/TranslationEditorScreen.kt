@@ -132,8 +132,9 @@ fun TranslationEditorScreen(
             }
             Button(
                 onClick = {
-                    viewModel.startOrResumePipeline(projectId, PipelineRunMode.TRANSLATE_AND_DUB_FROM_SEGMENTS)
-                    onDubNow()
+                    if (viewModel.startOrResumePipeline(projectId, PipelineRunMode.TRANSLATE_AND_DUB_FROM_SEGMENTS)) {
+                        onDubNow()
+                    }
                 },
                 modifier = Modifier.weight(1f)
             ) {

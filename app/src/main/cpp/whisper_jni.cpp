@@ -157,13 +157,18 @@ Java_com_vaanidub_app_ai_asr_WhisperBridge_nativeTranscribe(
     whisper_full_params params = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
     params.n_threads = numThreads > 0 ? numThreads : 2;
     params.translate = (translateToEnglish == JNI_TRUE);
-    params.language = (langChars && std::strlen(langChars) > 0) ? langChars : "en";
+    const bool isMulti = whisper_is_multilingual(holder->ctx) != 0;
+    if (!isMulti) {
+        params.language = "en";
+    } else {
+        params.language = (langChars && std::strlen(langChars) > 0) ? langChars : "en";
+    }
     params.detect_language = false;
     params.print_realtime = false;
     params.print_progress = false;
     params.print_timestamps = false;
     params.print_special = false;
-    params.no_context = false;
+    params.no_context = true;
     params.single_segment = false;
     params.token_timestamps = false;
     params.suppress_blank = true;

@@ -7,8 +7,14 @@ import com.vaanidub.app.data.local.DubbingRepository
 import com.vaanidub.app.data.local.UserPreferencesRepository
 import com.vaanidub.app.data.models.ModelDownloadManager
 import com.vaanidub.app.data.models.ModelStorageManager
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class VaaniDubApp : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     lateinit var database: DubbingDatabase
         private set
@@ -36,6 +42,9 @@ class VaaniDubApp : Application() {
             preferences = preferences,
             storageManager = modelStorage
         )
+        appScope.launch {
+            runCatching { repository.recoverInterruptedProjectsOnStartup() }
+        }
     }
 
     override fun onTrimMemory(level: Int) {

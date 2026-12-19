@@ -215,8 +215,9 @@ fun VoiceSettingsScreen(
 
         Button(
             onClick = {
-                viewModel.startOrResumePipeline(projectId, PipelineRunMode.TRANSLATE_AND_DUB_FROM_SEGMENTS)
-                onStartDub()
+                if (viewModel.startOrResumePipeline(projectId, PipelineRunMode.TRANSLATE_AND_DUB_FROM_SEGMENTS)) {
+                    onStartDub()
+                }
             },
             modifier = Modifier
                 .fillMaxWidth()

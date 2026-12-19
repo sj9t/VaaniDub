@@ -53,17 +53,26 @@ object VadAndDiarizationEngine {
         val vad = Vad(assetManager = null, config = vadConfig)
         val windows = ArrayList<SpeechWindow>()
         try {
-            val chunkDurationMs = 15_000L
+            val totalFrames = meta.totalSamplesPerChannel
             val windowSize = 512
-            var cursorMs = 0L
+            val chunkFrames = (windowSize * 468).toLong() // exact multiple of 512 => zero sample drift
+            var cursorFrame = 0L
 
-            while (cursorMs < totalMs) {
+            while (cursorFrame < totalFrames) {
                 if (isCancelled()) break
-                val endMs = minOf(totalMs, cursorMs + chunkDurationMs)
-                val samples = AudioDspUtils.readWavSlice16kFloat(wav16kMonoFile, cursorMs, endMs)
+                val endFrame = minOf(totalFrames, cursorFrame + chunkFrames)
+                val samples = AudioDspUtils.readWavSliceByFrameRange(wav16kMonoFile, meta, cursorFrame, endFrame)
                 var offset = 0
-                while (offset + windowSize <= samples.size) {
-                    val frame = samples.copyOfRange(offset, offset + windowSize)
+                while (offset < samples.size) {
+                    val remaining = samples.size - offset
+                    val frame = if (remaining >= windowSize) {
+                        samples.copyOfRange(offset, offset + windowSize)
+                    } else {
+                        // Pad final EOF tail to 512 samples cleanly so no speech is lost
+                        FloatArray(windowSize).also { padded ->
+                            System.arraycopy(samples, offset, padded, 0, remaining)
+                        }
+                    }
                     vad.acceptWaveform(frame)
                     while (!vad.empty()) {
                         val seg = vad.front()
@@ -77,8 +86,8 @@ object VadAndDiarizationEngine {
                     }
                     offset += windowSize
                 }
-                cursorMs = endMs
-                onProgress((cursorMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 0.95f))
+                cursorFrame = endFrame
+                onProgress((cursorFrame.toFloat() / totalFrames.coerceAtLeast(1L).toFloat()).coerceIn(0f, 0.95f))
             }
 
             vad.flush()

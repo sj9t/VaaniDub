@@ -11,6 +11,7 @@ import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.Locale
 import kotlin.math.abs
 
 object FfmpegMediaProcessor {
@@ -35,10 +36,9 @@ object FfmpegMediaProcessor {
 
         val streams = info?.streams ?: emptyList()
         for (s in streams) {
-            when (s.type?.lowercase()) {
+            when (s.type?.lowercase(Locale.US)) {
                 "video" -> {
-                    val codec = s.codec?.lowercase().orEmpty()
-                    // Ignore embedded album art cover streams in MP3/M4A files
+                    val codec = s.codec?.lowercase(Locale.US).orEmpty()
                     if (codec !in setOf("mjpeg", "png", "bmp", "webp")) {
                         hasVideo = true
                         width = s.width?.toInt() ?: 0
@@ -49,7 +49,7 @@ object FfmpegMediaProcessor {
                 }
                 "audio" -> {
                     hasAudio = true
-                    audioCodec = s.codec?.lowercase().orEmpty()
+                    audioCodec = s.codec?.lowercase(Locale.US).orEmpty()
                     sampleRate = s.sampleRate?.toIntOrNull() ?: 44100
                     channels = (s.allProperties?.optInt("channels", 2) ?: 2).coerceIn(1, 8)
                 }
@@ -67,58 +67,59 @@ object FfmpegMediaProcessor {
             audioChannels = channels,
             videoCodec = videoCodec,
             audioCodec = audioCodec,
-            containerFormat = info?.format?.lowercase().orEmpty()
+            containerFormat = info?.format?.lowercase(Locale.US).orEmpty()
         )
     }
 
     fun extract16kMonoWav(inputFile: File, outputWav: File): Boolean {
         outputWav.parentFile?.mkdirs()
-        val cmd = listOf(
+        val args = arrayOf(
             "-y",
-            "-i", q(inputFile.absolutePath),
+            "-i", inputFile.absolutePath,
             "-vn",
             "-acodec", "pcm_s16le",
             "-ar", "16000",
             "-ac", "1",
-            q(outputWav.absolutePath)
-        ).joinToString(" ")
-        val session = FFmpegKit.execute(cmd)
+            outputWav.absolutePath
+        )
+        val session = FFmpegKit.executeWithArguments(args)
         return ReturnCode.isSuccess(session.returnCode) && outputWav.exists() && outputWav.length() > 44L
     }
 
-    fun extract44kMonoWav(inputFile: File, outputWav: File): Boolean {
+    fun extract44kStereoWav(inputFile: File, outputWav: File): Boolean {
         outputWav.parentFile?.mkdirs()
-        val cmd = listOf(
+        val args = arrayOf(
             "-y",
-            "-i", q(inputFile.absolutePath),
+            "-i", inputFile.absolutePath,
             "-vn",
             "-acodec", "pcm_s16le",
             "-ar", MIX_SAMPLE_RATE.toString(),
-            "-ac", "1",
-            q(outputWav.absolutePath)
-        ).joinToString(" ")
-        val session = FFmpegKit.execute(cmd)
+            "-ac", "2",
+            outputWav.absolutePath
+        )
+        val session = FFmpegKit.executeWithArguments(args)
         return ReturnCode.isSuccess(session.returnCode) && outputWav.exists() && outputWav.length() > 44L
     }
 
     fun resampleWavTo44kMono(inputWav: File, outputWav: File, extraTempo: Float = 1.0f): Boolean {
         outputWav.parentFile?.mkdirs()
         val safeTempo = extraTempo.coerceIn(0.75f, 1.45f)
+        val tempoStr = String.format(Locale.US, "%.3f", safeTempo)
         val filterArg = if (abs(safeTempo - 1.0f) >= 0.03f) {
-            "-af \"aresample=resampler=soxr,atempo=$safeTempo\""
+            "aresample=resampler=soxr,atempo=$tempoStr"
         } else {
-            "-af \"aresample=resampler=soxr\""
+            "aresample=resampler=soxr"
         }
-        val cmd = listOf(
+        val args = arrayOf(
             "-y",
-            "-i", q(inputWav.absolutePath),
-            filterArg,
+            "-i", inputWav.absolutePath,
+            "-af", filterArg,
             "-acodec", "pcm_s16le",
             "-ar", MIX_SAMPLE_RATE.toString(),
             "-ac", "1",
-            q(outputWav.absolutePath)
-        ).joinToString(" ")
-        val session = FFmpegKit.execute(cmd)
+            outputWav.absolutePath
+        )
+        val session = FFmpegKit.executeWithArguments(args)
         return ReturnCode.isSuccess(session.returnCode) && outputWav.exists() && outputWav.length() > 44L
     }
 
@@ -145,7 +146,6 @@ object FfmpegMediaProcessor {
             raf.setLength(0L)
             writeWavHeader(raf, MIX_SAMPLE_RATE, 1, dataBytes)
 
-            // Pre-fill silence in 256 KB chunks so random segment seeks never leave uninitialized gaps
             val zeroChunk = ByteArray(256 * 1024)
             var remaining = dataBytes
             while (remaining > 0L) {
@@ -175,7 +175,14 @@ object FfmpegMediaProcessor {
                 val ok = resampleWavTo44kMono(rawWav, resampledWav, extraTempo)
                 if (!ok) continue
 
-                val segSamples = AudioDspUtils.readWavSlice16kFloat(resampledWav, 0L, 600_000L)
+                val resampledMeta = AudioDspUtils.readWavMetadata(resampledWav)
+                val segSamples = AudioDspUtils.readWavSliceByFrameRange(
+                    wavFile = resampledWav,
+                    meta = resampledMeta,
+                    startFrame = 0L,
+                    endFrame = resampledMeta.totalSamplesPerChannel
+                )
+                resampledWav.delete()
                 if (segSamples.isEmpty()) continue
 
                 applySmoothFadeEdges(segSamples, MIX_SAMPLE_RATE, fadeMs = 12)
@@ -201,14 +208,13 @@ object FfmpegMediaProcessor {
                 }
                 raf.seek(fileOffset)
                 raf.write(mixedBytes)
-                resampledWav.delete()
             }
         }
         return outputTimelineWav
     }
 
     /**
-     * Mixes background audio (separated residual or adaptive ducked original audio)
+     * Mixes background audio (separated residual or sidechain-ducked stereo original audio)
      * with the assembled Hindi dialogue timeline and muxes into final MP4 (or M4A for audio-only).
      */
     fun renderFinalDubbedMedia(
@@ -216,7 +222,6 @@ object FfmpegMediaProcessor {
         probeInfo: MediaProbeInfo,
         dialogueTimelineWav: File,
         backgroundWav: File?,
-        segments: List<DialogueSegment>,
         bgMode: BackgroundPreservationMode,
         voiceVolume: Float,
         backgroundVolume: Float,
@@ -230,152 +235,188 @@ object FfmpegMediaProcessor {
             backgroundWav != null && backgroundWav.exists() && backgroundWav.length() > 44L &&
             safeBgVol > 0.01f
 
-        val cmd = if (!probeInfo.hasVideo) {
-            buildAudioOnlyMixCommand(
+        val bgOrNull = if (includeBackground) backgroundWav else null
+
+        if (!probeInfo.hasVideo) {
+            val args = buildAudioOnlyArgs(
                 dialogueTimelineWav = dialogueTimelineWav,
-                backgroundWav = if (includeBackground) backgroundWav else null,
-                segments = segments,
+                backgroundWav = bgOrNull,
                 bgMode = bgMode,
                 voiceVolume = safeVoiceVol,
                 bgVolume = safeBgVol,
                 outputFile = outputFile
             )
-        } else {
-            buildVideoMuxCommand(
+            val session = FFmpegKit.executeWithArguments(args)
+            val ok = ReturnCode.isSuccess(session.returnCode) && outputFile.exists() && outputFile.length() > 1024L
+            return ok to (session.allLogsAsString ?: "")
+        }
+
+        // Video: prefer lossless -c:v copy for compatible codecs; fallback to libopenh264 if container mux rejects stream copy
+        val canTryCopy = probeInfo.videoCodec in setOf("h264", "hevc", "h265", "av1", "vp9", "mpeg4")
+        if (canTryCopy) {
+            val copyArgs = buildVideoMuxArgs(
                 sourceVideoFile = sourceMediaFile,
                 probeInfo = probeInfo,
                 dialogueTimelineWav = dialogueTimelineWav,
-                backgroundWav = if (includeBackground) backgroundWav else null,
-                segments = segments,
+                backgroundWav = bgOrNull,
                 bgMode = bgMode,
                 voiceVolume = safeVoiceVol,
                 bgVolume = safeBgVol,
-                outputFile = outputFile
+                outputFile = outputFile,
+                forceTranscode = false
             )
+            val copySession = FFmpegKit.executeWithArguments(copyArgs)
+            if (ReturnCode.isSuccess(copySession.returnCode) && outputFile.exists() && outputFile.length() > 1024L) {
+                return true to (copySession.allLogsAsString ?: "")
+            }
+            outputFile.delete()
         }
 
-        val session = FFmpegKit.execute(cmd)
-        val success = ReturnCode.isSuccess(session.returnCode) && outputFile.exists() && outputFile.length() > 1024L
-        val log = session.allLogsAsString ?: ""
-        return success to log
+        val transcodeArgs = buildVideoMuxArgs(
+            sourceVideoFile = sourceMediaFile,
+            probeInfo = probeInfo,
+            dialogueTimelineWav = dialogueTimelineWav,
+            backgroundWav = bgOrNull,
+            bgMode = bgMode,
+            voiceVolume = safeVoiceVol,
+            bgVolume = safeBgVol,
+            outputFile = outputFile,
+            forceTranscode = true
+        )
+        val transcodeSession = FFmpegKit.executeWithArguments(transcodeArgs)
+        val ok = ReturnCode.isSuccess(transcodeSession.returnCode) && outputFile.exists() && outputFile.length() > 1024L
+        if (!ok) outputFile.delete()
+        return ok to (transcodeSession.allLogsAsString ?: "")
     }
 
-    private fun buildAudioOnlyMixCommand(
+    private fun buildAudioOnlyArgs(
         dialogueTimelineWav: File,
         backgroundWav: File?,
-        segments: List<DialogueSegment>,
         bgMode: BackgroundPreservationMode,
         voiceVolume: Float,
         bgVolume: Float,
         outputFile: File
-    ): String {
+    ): Array<String> {
+        val voiceVolStr = String.format(Locale.US, "%.3f", voiceVolume)
         if (backgroundWav == null) {
-            return listOf(
+            return arrayOf(
                 "-y",
-                "-i", q(dialogueTimelineWav.absolutePath),
-                "-af", q("volume=$voiceVolume,alimiter=limit=0.95"),
+                "-i", dialogueTimelineWav.absolutePath,
+                "-af", "pan=stereo|c0=c0|c1=c0,volume=$voiceVolStr,alimiter=limit=0.95",
                 "-c:a", "aac",
                 "-b:a", "192k",
-                q(outputFile.absolutePath)
-            ).joinToString(" ")
+                outputFile.absolutePath
+            )
         }
 
-        val duckExpr = buildDuckingFilterChain(segments, bgMode, bgVolume)
-        val filter = "[0:a]volume=$voiceVolume[voice];[1:a]$duckExpr[bg];[voice][bg]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]"
-        return listOf(
+        val filter = buildSidechainMixFilter(
+            voiceInputIndex = 0,
+            bgInputIndex = 1,
+            bgMode = bgMode,
+            voiceVolume = voiceVolume,
+            bgVolume = bgVolume
+        )
+        return arrayOf(
             "-y",
-            "-i", q(dialogueTimelineWav.absolutePath),
-            "-i", q(backgroundWav.absolutePath),
-            "-filter_complex", q(filter),
+            "-i", dialogueTimelineWav.absolutePath,
+            "-i", backgroundWav.absolutePath,
+            "-filter_complex", filter,
             "-map", "[aout]",
             "-c:a", "aac",
             "-b:a", "192k",
-            q(outputFile.absolutePath)
-        ).joinToString(" ")
+            outputFile.absolutePath
+        )
     }
 
-    private fun buildVideoMuxCommand(
+    private fun buildVideoMuxArgs(
         sourceVideoFile: File,
         probeInfo: MediaProbeInfo,
         dialogueTimelineWav: File,
         backgroundWav: File?,
-        segments: List<DialogueSegment>,
         bgMode: BackgroundPreservationMode,
         voiceVolume: Float,
         bgVolume: Float,
-        outputFile: File
-    ): String {
-        val canCopyVideo = probeInfo.videoCodec in setOf("h264", "hevc", "h265", "av1", "vp9", "mpeg4")
-        val videoArgs = if (canCopyVideo) {
+        outputFile: File,
+        forceTranscode: Boolean
+    ): Array<String> {
+        val videoArgs = if (!forceTranscode) {
             listOf("-c:v", "copy")
         } else {
-            val targetFps = probeInfo.fps.coerceIn(15.0, 60.0)
-            listOf("-c:v", "libopenh264", "-r", String.format("%.2f", targetFps), "-b:v", "4M")
+            val targetFps = String.format(Locale.US, "%.2f", probeInfo.fps.coerceIn(15.0, 60.0))
+            listOf(
+                "-c:v", "libopenh264",
+                "-pix_fmt", "yuv420p",
+                "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+                "-r", targetFps,
+                "-b:v", "4M"
+            )
         }
 
-        return if (backgroundWav == null) {
-            listOf(
-                "-y",
-                "-i", q(sourceVideoFile.absolutePath),
-                "-i", q(dialogueTimelineWav.absolutePath),
-                "-map", "0:v:0",
-                "-map", "1:a:0",
-                "-af", q("volume=$voiceVolume,alimiter=limit=0.95"),
-                *videoArgs.toTypedArray(),
-                "-c:a", "aac",
-                "-b:a", "192k",
-                "-movflags", "+faststart",
-                "-shortest",
-                q(outputFile.absolutePath)
-            ).joinToString(" ")
+        val voiceVolStr = String.format(Locale.US, "%.3f", voiceVolume)
+        val args = ArrayList<String>()
+        args.addAll(listOf("-y", "-i", sourceVideoFile.absolutePath, "-i", dialogueTimelineWav.absolutePath))
+
+        if (backgroundWav == null) {
+            args.addAll(
+                listOf(
+                    "-map", "0:v:0",
+                    "-map", "1:a:0",
+                    "-af", "pan=stereo|c0=c0|c1=c0,volume=$voiceVolStr,alimiter=limit=0.95"
+                )
+            )
         } else {
-            val duckExpr = buildDuckingFilterChain(segments, bgMode, bgVolume)
-            val filter = "[1:a]volume=$voiceVolume[voice];[2:a]$duckExpr[bg];[voice][bg]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]"
+            args.addAll(listOf("-i", backgroundWav.absolutePath))
+            val filter = buildSidechainMixFilter(
+                voiceInputIndex = 1,
+                bgInputIndex = 2,
+                bgMode = bgMode,
+                voiceVolume = voiceVolume,
+                bgVolume = bgVolume
+            )
+            args.addAll(
+                listOf(
+                    "-filter_complex", filter,
+                    "-map", "0:v:0",
+                    "-map", "[aout]"
+                )
+            )
+        }
+
+        args.addAll(videoArgs)
+        args.addAll(
             listOf(
-                "-y",
-                "-i", q(sourceVideoFile.absolutePath),
-                "-i", q(dialogueTimelineWav.absolutePath),
-                "-i", q(backgroundWav.absolutePath),
-                "-filter_complex", q(filter),
-                "-map", "0:v:0",
-                "-map", "[aout]",
-                *videoArgs.toTypedArray(),
                 "-c:a", "aac",
                 "-b:a", "192k",
                 "-movflags", "+faststart",
                 "-shortest",
-                q(outputFile.absolutePath)
-            ).joinToString(" ")
-        }
+                outputFile.absolutePath
+            )
+        )
+        return args.toTypedArray()
     }
 
     /**
-     * Builds an FFmpeg audio ducking filter chain that suppresses residual original dialogue
-     * during active Hindi segments while smoothly restoring background music & SFX in pauses.
+     * Builds an FFmpeg sidechain-ducking filtergraph that preserves stereo background music/SFX
+     * across any number of dialogue segments without filter length limits or locale comma bugs.
      */
-    internal fun buildDuckingFilterChain(
-        segments: List<DialogueSegment>,
+    internal fun buildSidechainMixFilter(
+        voiceInputIndex: Int,
+        bgInputIndex: Int,
         bgMode: BackgroundPreservationMode,
+        voiceVolume: Float,
         bgVolume: Float
     ): String {
-        val activeMultiplier = when (bgMode) {
-            BackgroundPreservationMode.OFF -> 0f
-            BackgroundPreservationMode.ADAPTIVE_DUCKING -> (bgVolume * 0.22f).coerceIn(0.03f, 0.4f)
-            BackgroundPreservationMode.GTCRN_RESIDUAL_DUCKING -> (bgVolume * 0.65f).coerceIn(0.08f, 0.9f)
+        val vVol = String.format(Locale.US, "%.3f", voiceVolume.coerceIn(0.2f, 2.0f))
+        val bVol = String.format(Locale.US, "%.3f", bgVolume.coerceIn(0.0f, 1.5f))
+        val ratio = when (bgMode) {
+            BackgroundPreservationMode.OFF -> "20"
+            BackgroundPreservationMode.ADAPTIVE_DUCKING -> "6"
+            BackgroundPreservationMode.GTCRN_RESIDUAL_DUCKING -> "2.5"
         }
-
-        // Keep filter expression concise even on long videos by capping explicit time clauses
-        val windows = segments.take(120)
-        if (windows.isEmpty()) {
-            return "volume=$bgVolume"
-        }
-
-        val betweenClauses = windows.joinToString("+") { seg ->
-            val s = String.format("%.2f", (seg.startMs - 80L).coerceAtLeast(0L) / 1000.0)
-            val e = String.format("%.2f", (seg.endMs + 100L) / 1000.0)
-            "between(t,$s,$e)"
-        }
-        return "volume='if(gt($betweenClauses,0),$activeMultiplier,$bgVolume)':eval=frame"
+        return "[$voiceInputIndex:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=$vVol,asplit=2[v_mix][v_sc];" +
+            "[$bgInputIndex:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,volume=$bVol[bg_lvl];" +
+            "[bg_lvl][v_sc]sidechaincompress=threshold=0.018:ratio=$ratio:attack=35:release=350:makeup=1[bg_duck];" +
+            "[v_mix][bg_duck]amix=inputs=2:duration=first:normalize=0,alimiter=limit=0.95[aout]"
     }
 
     private fun applySmoothFadeEdges(samples: FloatArray, sampleRate: Int, fadeMs: Int) {
@@ -421,6 +462,4 @@ object FfmpegMediaProcessor {
         }
         return raw.toDoubleOrNull()
     }
-
-    private fun q(pathOrExpr: String): String = "\"$pathOrExpr\""
 }

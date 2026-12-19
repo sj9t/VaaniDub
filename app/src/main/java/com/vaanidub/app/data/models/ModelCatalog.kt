@@ -45,7 +45,7 @@ object ModelCatalog {
                 ModelFileSpec(
                     relativePath = "ggml-tiny.en-q8_0.bin",
                     downloadUrl = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny.en-q8_0.bin",
-                    approxBytes = 43_600_000L
+                    approxBytes = 43_550_795L
                 )
             ),
             primaryRelativePath = "ggml-tiny.en-q8_0.bin",

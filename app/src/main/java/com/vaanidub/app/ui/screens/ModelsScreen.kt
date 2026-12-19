@@ -43,6 +43,7 @@ fun ModelsScreen(viewModel: DubbingViewModel) {
     val statuses by viewModel.modelStatuses.collectAsStateWithLifecycle()
     val activeDownloads by viewModel.activeDownloads.collectAsStateWithLifecycle()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val isStarterDownloading by viewModel.isStarterPackDownloading.collectAsStateWithLifecycle()
 
     var pendingImportModelId by remember { mutableStateOf<String?>(null) }
     val importLauncher = rememberLauncherForActivityResult(
@@ -97,8 +98,11 @@ fun ModelsScreen(viewModel: DubbingViewModel) {
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                         Spacer(Modifier.height(10.dp))
-                        Button(onClick = { viewModel.downloadStarterBundle() }) {
-                            Text("Download Starter Pack")
+                        Button(
+                            enabled = !isStarterDownloading,
+                            onClick = { viewModel.downloadStarterBundle() }
+                        ) {
+                            Text(if (isStarterDownloading) "Downloading Starter Pack..." else "Download Starter Pack")
                         }
                     }
                 }
@@ -176,7 +180,7 @@ private fun ModelCard(
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            if (downloadProgress != null) {
+            if (downloadProgress != null && downloadError.isNullOrBlank()) {
                 Spacer(Modifier.height(8.dp))
                 LinearProgressIndicator(progress = { downloadProgress }, modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(4.dp))
@@ -192,9 +196,17 @@ private fun ModelCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 when {
-                    downloadProgress != null -> {
+                    downloadProgress != null && downloadError.isNullOrBlank() -> {
                         OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
                             Text("Cancel")
+                        }
+                    }
+                    !downloadError.isNullOrBlank() -> {
+                        Button(onClick = onDownload, modifier = Modifier.weight(1f)) {
+                            Text("Retry")
+                        }
+                        OutlinedButton(onClick = onImportLocal) {
+                            Text("Import")
                         }
                     }
                     status.isInstalled -> {

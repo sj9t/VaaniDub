@@ -1,0 +1,2 @@
+7e687ac1e1812c6ee4d4960a537aa818e92f054b006e7cf8f9d31eb99b81134b  VaaniDub-v1.0.0-debug.apk
+1af6a2c36ee8ea4f26bfaeeee8cd65660d2994fde5ca726781ddfe3188e8f8e3  VaaniDub-v1.0.0-release.apk

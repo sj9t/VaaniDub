@@ -23,6 +23,10 @@ class WhisperAsrEngine(
     private val lowRamMode: Boolean
 ) : Closeable {
 
+    private val stateLock = Any()
+    private val transcribeLock = Any()
+
+    @Volatile
     private var handle: Long = WhisperBridge.nativeInitContext(modelFile.absolutePath)
 
     init {
@@ -32,9 +36,11 @@ class WhisperAsrEngine(
     }
 
     fun abort() {
-        val h = handle
-        if (h != 0L) {
-            WhisperBridge.nativeRequestAbort(h)
+        synchronized(stateLock) {
+            val h = handle
+            if (h != 0L) {
+                WhisperBridge.nativeRequestAbort(h)
+            }
         }
     }
 
@@ -44,8 +50,8 @@ class WhisperAsrEngine(
         autoDetectLanguage: Boolean,
         isCancelled: () -> Boolean,
         onWindowProgress: (Int, Int, String) -> Unit
-    ): Pair<String, List<TranscriptChunkResult>> {
-        val h = handle
+    ): Pair<String, List<TranscriptChunkResult>> = synchronized(transcribeLock) {
+        val h = synchronized(stateLock) { handle }
         check(h != 0L) { "WhisperAsrEngine already closed" }
 
         val threads = if (lowRamMode) {
@@ -70,7 +76,8 @@ class WhisperAsrEngine(
                 startMs = batch.startMs,
                 endMs = batch.endMs
             )
-            if (pcm.isEmpty()) continue
+            // Skip tiny <250ms glitches that can cause Whisper padding hallucinations
+            if (pcm.size < 4000) continue
 
             WhisperBridge.nativeClearAbort(h)
             val rc = WhisperBridge.nativeTranscribe(
@@ -218,15 +225,23 @@ class WhisperAsrEngine(
     }
 
     override fun close() {
-        val h = handle
-        if (h != 0L) {
-            handle = 0L
-            WhisperBridge.nativeFreeContext(h)
+        abort()
+        synchronized(transcribeLock) {
+            synchronized(stateLock) {
+                val h = handle
+                if (h != 0L) {
+                    handle = 0L
+                    WhisperBridge.nativeFreeContext(h)
+                }
+            }
         }
     }
 
     companion object {
-        private val NON_SPEECH_TAG_REGEX = Regex("\\[(?:BLANK_AUDIO|MUSIC|APPLAUSE|LAUGHTER|NOISE|SILENCE|INAUDIBLE)\\]|\\((?:music|applause|laughter|noise)\\)", RegexOption.IGNORE_CASE)
+        private val NON_SPEECH_TAG_REGEX = Regex(
+            "\\[(?:BLANK_AUDIO|MUSIC|APPLAUSE|LAUGHTER|NOISE|SILENCE|INAUDIBLE)\\]|\\((?:music|applause|laughter|noise)\\)",
+            RegexOption.IGNORE_CASE
+        )
         private val MULTI_SPACE_REGEX = Regex("\\s+")
     }
 }
