@@ -171,12 +171,12 @@ object FfmpegMediaProcessor {
                     1.0f
                 }
 
-                var segSamples: FloatArray? = null
+                var adjustedSamples: FloatArray? = null
                 if (abs(extraTempo - 1.0f) >= 0.04f) {
                     val tempOut = File(workDir, "aligned_${seg.segmentIndex}.wav")
                     if (tryTempoAdjustWav(rawWav, tempOut, extraTempo)) {
                         val tMeta = AudioDspUtils.readWavMetadata(tempOut)
-                        segSamples = AudioDspUtils.readWavSliceByFrameRange(
+                        adjustedSamples = AudioDspUtils.readWavSliceByFrameRange(
                             wavFile = tempOut,
                             meta = tMeta,
                             startFrame = 0L,
@@ -186,14 +186,16 @@ object FfmpegMediaProcessor {
                     tempOut.delete()
                 }
 
-                if (segSamples == null || segSamples.isEmpty()) {
+                val segSamples: FloatArray = if (adjustedSamples != null && adjustedSamples.isNotEmpty()) {
+                    adjustedSamples
+                } else {
                     val rawSamples = AudioDspUtils.readWavSliceByFrameRange(
                         wavFile = rawWav,
                         meta = meta,
                         startFrame = 0L,
                         endFrame = meta.totalSamplesPerChannel
                     )
-                    segSamples = AudioDspUtils.resampleLinearMono(rawSamples, meta.sampleRate, MIX_SAMPLE_RATE)
+                    AudioDspUtils.resampleLinearMono(rawSamples, meta.sampleRate, MIX_SAMPLE_RATE)
                 }
 
                 if (segSamples.isEmpty()) continue
