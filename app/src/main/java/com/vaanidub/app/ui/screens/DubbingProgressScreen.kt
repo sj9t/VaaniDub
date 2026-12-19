@@ -2,6 +2,8 @@ package com.vaanidub.app.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -42,7 +44,7 @@ import com.vaanidub.app.ai.pipeline.PipelineRunMode
 import com.vaanidub.app.domain.model.PipelineStage
 import com.vaanidub.app.ui.state.DubbingViewModel
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun DubbingProgressScreen(
     projectId: String,
@@ -107,7 +109,10 @@ fun DubbingProgressScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
                             if (runtime.ramTotalMb > 0) {
                                 AssistChip(
                                     onClick = {},
@@ -154,8 +159,19 @@ fun DubbingProgressScreen(
             }
 
             items(stages) { st ->
+                val stageMinProgress = when (st) {
+                    PipelineStage.EXTRACTING_AUDIO -> 0.10f
+                    PipelineStage.VAD_SEGMENTATION -> 0.20f
+                    PipelineStage.SPEAKER_DIARIZATION -> 0.28f
+                    PipelineStage.TRANSCRIBING -> 0.48f
+                    PipelineStage.TRANSLATING -> 0.68f
+                    PipelineStage.SYNTHESIZING_TTS -> 0.86f
+                    PipelineStage.MIXING_AND_RENDERING -> 0.99f
+                    else -> 1f
+                }
                 val done = displayStage == PipelineStage.COMPLETED ||
-                    (displayStage.order > st.order && displayStage != PipelineStage.PAUSED && displayStage != PipelineStage.FAILED)
+                    (displayStage != PipelineStage.PAUSED && displayStage != PipelineStage.FAILED && displayStage.order > st.order) ||
+                    ((displayStage == PipelineStage.PAUSED || displayStage == PipelineStage.FAILED) && displayProgress >= stageMinProgress)
                 val active = displayStage == st && isThisActive
                 Row(
                     modifier = Modifier

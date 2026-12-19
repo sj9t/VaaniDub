@@ -65,10 +65,10 @@ jobs:
       - name: Package APKs & Checksums
         run: |
           mkdir -p artifacts
-          cp app/build/outputs/apk/debug/app-debug.apk artifacts/VaaniDub-v1.0.1-debug.apk
-          cp app/build/outputs/apk/release/app-release.apk artifacts/VaaniDub-v1.0.1-release.apk
+          cp app/build/outputs/apk/debug/app-debug.apk artifacts/VaaniDub-v1.0.2-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk artifacts/VaaniDub-v1.0.2-release.apk
           cd artifacts
-          sha256sum VaaniDub-v1.0.1-debug.apk VaaniDub-v1.0.1-release.apk > SHA256SUMS.txt
+          sha256sum VaaniDub-v1.0.2-debug.apk VaaniDub-v1.0.2-release.apk > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Upload APK Artifacts
@@ -77,20 +77,20 @@ jobs:
           name: VaaniDub-APKs
           path: artifacts/
 
-      - name: Publish GitHub Release v1.0.1
+      - name: Publish GitHub Release v1.0.2
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.0.1 \
-            artifacts/VaaniDub-v1.0.1-debug.apk \
-            artifacts/VaaniDub-v1.0.1-release.apk \
+          gh release create v1.0.2 \
+            artifacts/VaaniDub-v1.0.2-debug.apk \
+            artifacts/VaaniDub-v1.0.2-release.apk \
             artifacts/SHA256SUMS.txt \
-            --title "VaaniDub v1.0.1 (Stability & Bug-Fix Release)" \
-            --notes "Full project audit & bug-fix release: fixes truncated/416 model downloads and Models retry UI, fixes Whisper .en auto-detect & native close race, fixes Silero VAD chunk-boundary timestamp drift, adds stereo FFmpeg sidechaincompress ducking + automatic libopenh264 container fallback, adds pipeline mutex & startup recovery, and expands MockWebServer/locale unit tests." \
+            --title "VaaniDub v1.0.2 (R8 JNI ProGuard & UI Layout Fix)" \
+            --notes "Fixes R8/ProGuard JNI callback stripping (WhisperBridge.ProgressCallback.onProgress) in release builds, fixes dynamic-shape NNAPI safety in OPUS-MT decoder, and replaces narrow chip Rows with responsive FlowRow layouts." \
             --target "${{ github.sha }}" || \
-          gh release upload v1.0.1 \
-            artifacts/VaaniDub-v1.0.1-debug.apk \
-            artifacts/VaaniDub-v1.0.1-release.apk \
+          gh release upload v1.0.2 \
+            artifacts/VaaniDub-v1.0.2-debug.apk \
+            artifacts/VaaniDub-v1.0.2-release.apk \
             artifacts/SHA256SUMS.txt \
             --clobber

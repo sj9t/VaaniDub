@@ -1,14 +1,19 @@
 package com.vaanidub.app.ai.asr
 
+import androidx.annotation.Keep
+
 /**
  * Low-level JNI bridge to native `whisper.cpp` (v1.9.6) compiled via Android NDK.
  */
+@Keep
 object WhisperBridge {
     init {
         System.loadLibrary("vaanidub_whisper")
     }
 
+    @Keep
     interface ProgressCallback {
+        @Keep
         fun onProgress(progressPercent: Int)
     }
 

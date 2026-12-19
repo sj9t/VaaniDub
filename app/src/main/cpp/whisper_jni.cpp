@@ -181,6 +181,10 @@ Java_com_vaanidub_app_ai_asr_WhisperBridge_nativeTranscribe(
     if (progressCallback) {
         jclass cbCls = env->GetObjectClass(progressCallback);
         jmethodID mid = env->GetMethodID(cbCls, "onProgress", "(I)V");
+        if (env->ExceptionCheck()) {
+            env->ExceptionClear();
+            mid = nullptr;
+        }
         if (mid) {
             payload.env = env;
             payload.callbackObj = progressCallback;

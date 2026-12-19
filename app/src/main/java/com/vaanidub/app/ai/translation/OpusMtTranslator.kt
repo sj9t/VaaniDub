@@ -18,7 +18,9 @@ class OpusMtTranslator(
 ) : Closeable {
 
     private val tokenizer: SentencePieceUnigramTokenizer
-    private val encoderSession: OrtSession
+    private val encFile: File
+    private val lowRamMode: Boolean
+    private var encoderSession: OrtSession
     private val decoderSession: OrtSession
     val nnapiActive: Boolean
 
@@ -26,8 +28,9 @@ class OpusMtTranslator(
         val spmFile = File(modelDir, "source.spm")
         val vocabFile = File(modelDir, "vocab.json")
         val configFile = File(modelDir, "config.json")
-        val encFile = File(modelDir, "encoder_model_quantized.onnx")
+        encFile = File(modelDir, "encoder_model_quantized.onnx")
         val decFile = File(modelDir, "decoder_model_quantized.onnx")
+        this.lowRamMode = lowRamMode
 
         require(spmFile.exists() && vocabFile.exists() && encFile.exists() && decFile.exists()) {
             "Missing OPUS-MT en->hi ONNX model files in ${modelDir.absolutePath}"
@@ -35,10 +38,11 @@ class OpusMtTranslator(
 
         tokenizer = SentencePieceUnigramTokenizer(spmFile, vocabFile, configFile)
         val (enc, encNnapi) = OnnxSessionFactory.createSession(encFile, useNnapi, lowRamMode)
-        val (dec, decNnapi) = OnnxSessionFactory.createSession(decFile, useNnapi, lowRamMode)
+        // Autoregressive decoder uses dynamic sequence lengths each step; CPU/XNNPACK avoids NNAPI dynamic-shape failures
+        val (dec, _) = OnnxSessionFactory.createSession(decFile, useNnapi = false, lowRamMode = lowRamMode)
         encoderSession = enc
         decoderSession = dec
-        nnapiActive = encNnapi || decNnapi
+        nnapiActive = encNnapi
     }
 
     @Synchronized
@@ -93,12 +97,22 @@ class OpusMtTranslator(
 
         var encResult: OrtSession.Result? = null
         try {
-            encResult = encoderSession.run(
-                mapOf(
-                    "input_ids" to encIdsTensor,
-                    "attention_mask" to encMaskTensor
-                )
+            val encInputs = mapOf(
+                "input_ids" to encIdsTensor,
+                "attention_mask" to encMaskTensor
             )
+            encResult = try {
+                encoderSession.run(encInputs)
+            } catch (t: Throwable) {
+                // If NNAPI encoder execution fails on device driver for dynamic seqLen, fall back cleanly to CPU
+                if (nnapiActive) {
+                    runCatching { encoderSession.close() }
+                    encoderSession = OnnxSessionFactory.createSession(encFile, useNnapi = false, lowRamMode = lowRamMode).first
+                    encoderSession.run(encInputs)
+                } else {
+                    throw t
+                }
+            }
             val encoderHiddenTensor = encResult[0] as OnnxTensor
             val estMax = (inputIds.size * 2 + 16).coerceIn(24, maxNewTokens)
 
