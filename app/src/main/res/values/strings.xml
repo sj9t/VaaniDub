@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">VaaniDub</string>
+    <string name="dubbing_channel_name">AI Dubbing Pipeline</string>
+    <string name="dubbing_channel_desc">Shows offline English-to-Hindi dubbing progress</string>
+    <string name="model_channel_name">Model Downloads</string>
+    <string name="model_channel_desc">Shows offline AI model download progress</string>
+</resources>

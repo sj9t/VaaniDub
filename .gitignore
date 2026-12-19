@@ -1,0 +1,15 @@
+*.iml
+.gradle/
+.idea/
+local.properties
+.DS_Store
+build/
+app/build/
+app/.cxx/
+app/libs/*.aar
+app/src/main/cpp/third_party/
+captures/
+*.jks
+*.keystore
+dist/*.apk
+!dist/.gitkeep
