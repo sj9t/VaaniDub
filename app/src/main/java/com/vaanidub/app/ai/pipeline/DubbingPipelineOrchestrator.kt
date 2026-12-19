@@ -65,6 +65,7 @@ class DubbingPipelineOrchestrator(
         activeWhisper?.abort()
     }
 
+    @Suppress("DEPRECATION")
     fun onTrimMemory(level: Int) {
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
             System.gc()
