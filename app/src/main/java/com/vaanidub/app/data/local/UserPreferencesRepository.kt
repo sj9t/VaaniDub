@@ -43,13 +43,13 @@ class UserPreferencesRepository(private val context: Context) {
             defaultVoiceModelId = p[Keys.VOICE_MODEL] ?: ModelCatalog.MODEL_PIPER_ROHAN_INT8,
             defaultVoiceSpeed = p[Keys.VOICE_SPEED] ?: 1.0f,
             defaultAutoMatchDuration = p[Keys.AUTO_MATCH_DURATION] ?: true,
-            defaultVoiceVolume = p[Keys.VOICE_VOLUME] ?: 1.0f,
-            defaultBackgroundVolume = p[Keys.BG_VOLUME] ?: 0.35f,
+            defaultVoiceVolume = p[Keys.VOICE_VOLUME] ?: 1.15f,
+            defaultBackgroundVolume = p[Keys.BG_VOLUME] ?: 0.25f,
             defaultBgMode = runCatching {
                 BackgroundPreservationMode.valueOf(
-                    p[Keys.BG_MODE] ?: BackgroundPreservationMode.ADAPTIVE_DUCKING.name
+                    p[Keys.BG_MODE] ?: BackgroundPreservationMode.GTCRN_RESIDUAL_DUCKING.name
                 )
-            }.getOrDefault(BackgroundPreservationMode.ADAPTIVE_DUCKING),
+            }.getOrDefault(BackgroundPreservationMode.GTCRN_RESIDUAL_DUCKING),
             defaultEnableDiarization = p[Keys.ENABLE_DIARIZATION] ?: false
         )
     }
@@ -66,13 +66,13 @@ class UserPreferencesRepository(private val context: Context) {
                 defaultVoiceModelId = p[Keys.VOICE_MODEL] ?: ModelCatalog.MODEL_PIPER_ROHAN_INT8,
                 defaultVoiceSpeed = p[Keys.VOICE_SPEED] ?: 1.0f,
                 defaultAutoMatchDuration = p[Keys.AUTO_MATCH_DURATION] ?: true,
-                defaultVoiceVolume = p[Keys.VOICE_VOLUME] ?: 1.0f,
-                defaultBackgroundVolume = p[Keys.BG_VOLUME] ?: 0.35f,
+                defaultVoiceVolume = p[Keys.VOICE_VOLUME] ?: 1.15f,
+                defaultBackgroundVolume = p[Keys.BG_VOLUME] ?: 0.25f,
                 defaultBgMode = runCatching {
                     BackgroundPreservationMode.valueOf(
-                        p[Keys.BG_MODE] ?: BackgroundPreservationMode.ADAPTIVE_DUCKING.name
+                        p[Keys.BG_MODE] ?: BackgroundPreservationMode.GTCRN_RESIDUAL_DUCKING.name
                     )
-                }.getOrDefault(BackgroundPreservationMode.ADAPTIVE_DUCKING),
+                }.getOrDefault(BackgroundPreservationMode.GTCRN_RESIDUAL_DUCKING),
                 defaultEnableDiarization = p[Keys.ENABLE_DIARIZATION] ?: false
             )
             val next = transform(current)

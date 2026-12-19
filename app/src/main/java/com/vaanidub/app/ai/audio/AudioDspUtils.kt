@@ -132,6 +132,69 @@ object AudioDspUtils {
         return out
     }
 
+    /**
+     * Linearly resamples mono float32 audio from [srcRate] to [dstRate] in pure Kotlin.
+     */
+    fun resampleLinearMono(samples: FloatArray, srcRate: Int, dstRate: Int): FloatArray {
+        if (samples.isEmpty() || srcRate <= 0 || dstRate <= 0 || srcRate == dstRate) {
+            return samples
+        }
+        val ratio = srcRate.toDouble() / dstRate.toDouble()
+        val outLen = ((samples.size.toDouble() * dstRate) / srcRate).toInt().coerceAtLeast(1)
+        val out = FloatArray(outLen)
+        val lastIdx = samples.lastIndex
+        for (i in 0 until outLen) {
+            val srcPos = i * ratio
+            val idx0 = srcPos.toInt().coerceIn(0, lastIdx)
+            val idx1 = (idx0 + 1).coerceAtMost(lastIdx)
+            val frac = (srcPos - idx0).toFloat()
+            out[i] = samples[idx0] * (1f - frac) + samples[idx1] * frac
+        }
+        return out
+    }
+
+    /**
+     * Reads [startFrame, endFrame) as stereo float32 pairs (interleaved L, R) normalized in [-1, 1].
+     */
+    fun readWavSliceStereoByFrameRange(
+        wavFile: File,
+        meta: WavMetadata,
+        startFrame: Long,
+        endFrame: Long
+    ): FloatArray {
+        val bytesPerFrame = meta.channels * (meta.bitsPerSample / 8)
+        if (bytesPerFrame <= 0) return FloatArray(0)
+        val totalFrames = meta.dataSizeBytes / bytesPerFrame
+        val safeStart = startFrame.coerceIn(0L, totalFrames)
+        val safeEnd = endFrame.coerceIn(safeStart, totalFrames)
+        val frameCount = (safeEnd - safeStart).toInt()
+        if (frameCount <= 0) return FloatArray(0)
+
+        val raw = ByteArray(frameCount * bytesPerFrame)
+        RandomAccessFile(wavFile, "r").use { raf ->
+            raf.seek(meta.dataOffset + safeStart * bytesPerFrame)
+            raf.readFully(raw)
+        }
+        val bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
+        val out = FloatArray(frameCount * 2)
+        if (meta.channels == 1) {
+            for (i in 0 until frameCount) {
+                val v = bb.short / 32768.0f
+                out[i * 2] = v
+                out[i * 2 + 1] = v
+            }
+        } else {
+            for (i in 0 until frameCount) {
+                val l = bb.short / 32768.0f
+                val r = bb.short / 32768.0f
+                for (c in 2 until meta.channels) bb.short
+                out[i * 2] = l
+                out[i * 2 + 1] = r
+            }
+        }
+        return out
+    }
+
     fun writeFloatWav16Bit(outFile: File, samples: FloatArray, sampleRate: Int) {
         outFile.parentFile?.mkdirs()
         val dataSize = samples.size * 2
@@ -299,6 +362,69 @@ object AudioDspUtils {
         }
         for (i in len until mixSamples.size) {
             out[i] = mixSamples[i]
+        }
+        return out
+    }
+
+    /**
+     * Linearly resamples mono float32 audio from [srcRate] to [dstRate] in pure Kotlin.
+     */
+    fun resampleLinearMono(samples: FloatArray, srcRate: Int, dstRate: Int): FloatArray {
+        if (samples.isEmpty() || srcRate <= 0 || dstRate <= 0 || srcRate == dstRate) {
+            return samples
+        }
+        val ratio = srcRate.toDouble() / dstRate.toDouble()
+        val outLen = ((samples.size.toDouble() * dstRate) / srcRate).toInt().coerceAtLeast(1)
+        val out = FloatArray(outLen)
+        val lastIdx = samples.lastIndex
+        for (i in 0 until outLen) {
+            val srcPos = i * ratio
+            val idx0 = srcPos.toInt().coerceIn(0, lastIdx)
+            val idx1 = (idx0 + 1).coerceAtMost(lastIdx)
+            val frac = (srcPos - idx0).toFloat()
+            out[i] = samples[idx0] * (1f - frac) + samples[idx1] * frac
+        }
+        return out
+    }
+
+    /**
+     * Reads [startFrame, endFrame) as stereo float32 pairs (interleaved L, R) normalized in [-1, 1].
+     */
+    fun readWavSliceStereoByFrameRange(
+        wavFile: File,
+        meta: WavMetadata,
+        startFrame: Long,
+        endFrame: Long
+    ): FloatArray {
+        val bytesPerFrame = meta.channels * (meta.bitsPerSample / 8)
+        if (bytesPerFrame <= 0) return FloatArray(0)
+        val totalFrames = meta.dataSizeBytes / bytesPerFrame
+        val safeStart = startFrame.coerceIn(0L, totalFrames)
+        val safeEnd = endFrame.coerceIn(safeStart, totalFrames)
+        val frameCount = (safeEnd - safeStart).toInt()
+        if (frameCount <= 0) return FloatArray(0)
+
+        val raw = ByteArray(frameCount * bytesPerFrame)
+        RandomAccessFile(wavFile, "r").use { raf ->
+            raf.seek(meta.dataOffset + safeStart * bytesPerFrame)
+            raf.readFully(raw)
+        }
+        val bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
+        val out = FloatArray(frameCount * 2)
+        if (meta.channels == 1) {
+            for (i in 0 until frameCount) {
+                val v = bb.short / 32768.0f
+                out[i * 2] = v
+                out[i * 2 + 1] = v
+            }
+        } else {
+            for (i in 0 until frameCount) {
+                val l = bb.short / 32768.0f
+                val r = bb.short / 32768.0f
+                for (c in 2 until meta.channels) bb.short
+                out[i * 2] = l
+                out[i * 2 + 1] = r
+            }
         }
         return out
     }

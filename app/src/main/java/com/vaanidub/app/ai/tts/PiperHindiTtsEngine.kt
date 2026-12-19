@@ -80,10 +80,7 @@ class PiperHindiTtsEngine(
 
         val phonemes = phonemizeHindi(cleanText)
         if (phonemes.isEmpty() || phonemes.all { it.isEmpty() }) {
-            val sr = tts.sampleRate().coerceAtLeast(22050)
-            val silence = FloatArray((sr * 0.25f).toInt())
-            AudioDspUtils.writeFloatWav16Bit(outputWavFile, silence, sr)
-            return TtsSynthesisResult(outputWavFile, 250L, baseSpeed, sr)
+            throw IllegalStateException("Hindi phonemizer returned empty phonemes for: ${cleanText.take(40)}")
         }
 
         // Pass 1: Synthesize at user base speed
@@ -91,9 +88,7 @@ class PiperHindiTtsEngine(
         val pass1 = generateAudio(phonemes, pass1Speed)
         val sr = pass1.sampleRate.coerceAtLeast(22050)
         if (pass1.samples.isEmpty()) {
-            val silence = FloatArray((sr * 0.25f).toInt())
-            AudioDspUtils.writeFloatWav16Bit(outputWavFile, silence, sr)
-            return TtsSynthesisResult(outputWavFile, 250L, pass1Speed, sr)
+            throw IllegalStateException("Piper TTS returned 0 audio samples for: ${cleanText.take(40)}")
         }
         val pass1DurMs = ((pass1.samples.size * 1000L) / sr).coerceAtLeast(1L)
 
@@ -146,9 +141,15 @@ class PiperHindiTtsEngine(
         )
 
     private fun phonemizeHindi(text: String): Array<IntArray> {
-        val voice = tts.lang().ifBlank { "hi" }
+        val rawLang = tts.lang().trim()
+        val voice = if (rawLang.equals("hi", ignoreCase = true) || rawLang.startsWith("hi-", ignoreCase = true)) {
+            rawLang.lowercase()
+        } else {
+            "hi"
+        }
         val result = piperPhonemizeText(text, voice)
-            ?: throw IllegalStateException("piperPhonemizeText returned null for voice=$voice")
+            ?: piperPhonemizeText(text, "hi")
+            ?: throw IllegalStateException("piperPhonemizeText failed for voice=$voice")
         try {
             return Array(result.numSentences) { i -> result.getPhonemes(i) }
         } finally {

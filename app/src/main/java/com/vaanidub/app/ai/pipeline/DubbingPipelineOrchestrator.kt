@@ -144,7 +144,7 @@ class DubbingPipelineOrchestrator(
             }
 
             if (mode != PipelineRunMode.RENDER_ONLY &&
-                (mode == PipelineRunMode.TRANSCRIBE_ONLY || existingSegments.isEmpty())
+                (mode == PipelineRunMode.TRANSCRIBE_ONLY || existingSegments.none { it.englishText.isNotBlank() })
             ) {
                 // --- STAGE 2: VAD SEGMENTATION ---
                 checkCancelled()
@@ -196,10 +196,10 @@ class DubbingPipelineOrchestrator(
                 checkThermalAndWait(projectId, settings)
                 updateBoth(projectId, PipelineStage.TRANSCRIBING, 0.05f, 0.29f, "Loading ${asrSpec.name} & transcribing English speech...")
 
-                val (detectedLang, transcripts) = WhisperAsrEngine(asrFile, settings.lowRamMode).use { engine ->
+                var (detectedLang, transcripts) = WhisperAsrEngine(asrFile, settings.lowRamMode).use { engine ->
                     activeWhisper = engine
                     try {
-                        engine.transcribeWindows(
+                        val firstPass = engine.transcribeWindows(
                             wav16kMonoFile = wav16k,
                             windows = speechWindows,
                             autoDetectLanguage = project.autoDetectLanguage,
@@ -209,24 +209,33 @@ class DubbingPipelineOrchestrator(
                                 emitSnapshot(projectId, PipelineStage.TRANSCRIBING, frac, 0.29f + frac * 0.19f, msg, isRunning = true)
                             }
                         )
+                        // If VAD windows yielded 0 transcripts, retry directly across full audio in 28s chunks
+                        if (firstPass.second.none { it.text.isNotBlank() } && !cancelRequested.get() && project.durationMs > 300L) {
+                            val fullWindows = buildSequentialFullWindows(project.durationMs, chunkMs = 28_000L)
+                            engine.transcribeWindows(
+                                wav16kMonoFile = wav16k,
+                                windows = fullWindows,
+                                autoDetectLanguage = project.autoDetectLanguage,
+                                isCancelled = { cancelRequested.get() },
+                                onWindowProgress = { done, total, msg ->
+                                    val frac = if (total > 0) done.toFloat() / total.toFloat() else 0f
+                                    emitSnapshot(projectId, PipelineStage.TRANSCRIBING, frac, 0.35f + frac * 0.13f, "Fallback scan: $msg", isRunning = true)
+                                }
+                            )
+                        } else {
+                            firstPass
+                        }
                     } finally {
                         activeWhisper = null
                     }
                 }
                 checkCancelled()
 
-                val safeTranscripts = if (transcripts.isEmpty()) {
-                    listOf(
-                        com.vaanidub.app.ai.asr.TranscriptChunkResult(
-                            startMs = 0L,
-                            endMs = minOf(project.durationMs, 3000L).coerceAtLeast(1000L),
-                            text = "",
-                            speakerId = 0,
-                            detectedLanguage = detectedLang
-                        )
+                val safeTranscripts = transcripts.filter { it.text.isNotBlank() }
+                if (safeTranscripts.isEmpty()) {
+                    throw IOException(
+                        "Whisper detected 0 spoken English words in this media. Verify the video has English speech or try Whisper Base in Models."
                     )
-                } else {
-                    transcripts
                 }
 
                 val defaultVoice = settings.defaultVoiceModelId
@@ -322,6 +331,12 @@ class DubbingPipelineOrchestrator(
                 }
             }
 
+            if (existingSegments.none { it.hindiText.isNotBlank() }) {
+                throw IOException(
+                    "English → Hindi translation produced no Hindi text. Please verify OPUS-MT EN→HI in the Models tab."
+                )
+            }
+
             // --- STAGE 6: PIPER HINDI NEURAL TTS (ONE VOICE AT A TIME FOR LOW RAM) ---
             val speakerMappings = repository.getSpeakerMappings(projectId)
                 .associate { it.speakerId to it.voiceModelId }
@@ -401,9 +416,16 @@ class DubbingPipelineOrchestrator(
                 existingSegments = repository.getSegments(projectId)
             }
 
+            val synthesizedCount = existingSegments.count {
+                it.isSynthesized && !it.ttsAudioPath.isNullOrBlank() && File(it.ttsAudioPath).exists()
+            }
+            if (synthesizedCount == 0) {
+                throw IOException("Hindi TTS failed to synthesize any audio clips.")
+            }
+
             // --- STAGE 7: BACKGROUND SEPARATION, TIMELINE ASSEMBLY & FFMPEG RENDER ---
             checkCancelled()
-            updateBoth(projectId, PipelineStage.MIXING_AND_RENDERING, 0.1f, 0.87f, "Assembling synchronized Hindi timeline...")
+            updateBoth(projectId, PipelineStage.MIXING_AND_RENDERING, 0.1f, 0.87f, "Assembling synchronized Hindi timeline ($synthesizedCount clips)...")
 
             val mixWorkDir = File(projectDir, "mix_tmp").apply { mkdirs() }
             val dialogueWav = File(projectDir, "dubbed_dialogue.wav")
@@ -423,7 +445,7 @@ class DubbingPipelineOrchestrator(
                 if (separatedWav.exists() && separatedWav.length() > 44L) {
                     backgroundTrackFile = separatedWav
                 } else if (gtcrnFile != null) {
-                    updateBoth(projectId, PipelineStage.MIXING_AND_RENDERING, 0.45f, 0.91f, "Separating background music & SFX (GTCRN)...")
+                    updateBoth(projectId, PipelineStage.MIXING_AND_RENDERING, 0.40f, 0.90f, "Separating background music & SFX (GTCRN)...")
                     val sepOk = SpeechSeparationEngine.extractBackgroundResidualWav(
                         input16kMonoWav = wav16k,
                         outputBackgroundWav = separatedWav,
@@ -431,7 +453,7 @@ class DubbingPipelineOrchestrator(
                         lowRamMode = settings.lowRamMode,
                         isCancelled = { cancelRequested.get() },
                         onProgress = { p ->
-                            emitSnapshot(projectId, PipelineStage.MIXING_AND_RENDERING, 0.45f + p * 0.25f, 0.91f + p * 0.03f, "Isolating background music...", isRunning = true)
+                            emitSnapshot(projectId, PipelineStage.MIXING_AND_RENDERING, 0.40f + p * 0.25f, 0.90f + p * 0.03f, "Isolating background music...", isRunning = true)
                         }
                     )
                     if (sepOk && separatedWav.exists() && separatedWav.length() > 44L) {
@@ -446,18 +468,27 @@ class DubbingPipelineOrchestrator(
             }
 
             checkCancelled()
-            updateBoth(projectId, PipelineStage.MIXING_AND_RENDERING, 0.75f, 0.95f, "Rendering final dubbed output & SRT subtitles...")
+            updateBoth(projectId, PipelineStage.MIXING_AND_RENDERING, 0.70f, 0.94f, "Mixing Hindi voice with ducked background...")
+            val finalMixWav = File(projectDir, "final_mix_stereo.wav")
+            FfmpegMediaProcessor.mixDialogueAndBackgroundWav(
+                dialogue44kMonoWav = dialogueWav,
+                backgroundWav = backgroundTrackFile,
+                segments = existingSegments,
+                bgMode = project.bgPreservationMode,
+                voiceVolume = project.voiceVolume,
+                backgroundVolume = project.backgroundVolume,
+                outputStereo44kWav = finalMixWav
+            )
+
+            checkCancelled()
+            updateBoth(projectId, PipelineStage.MIXING_AND_RENDERING, 0.85f, 0.96f, "Rendering final dubbed output & SRT subtitles...")
 
             val outExt = if (probe.hasVideo) "mp4" else "m4a"
             val outputMedia = File(projectDir, "${sanitizeFileName(project.title)}_hindi_dubbed.$outExt")
             val (renderOk, ffmpegLog) = FfmpegMediaProcessor.renderFinalDubbedMedia(
                 sourceMediaFile = sourceFile,
                 probeInfo = probe,
-                dialogueTimelineWav = dialogueWav,
-                backgroundWav = backgroundTrackFile,
-                bgMode = project.bgPreservationMode,
-                voiceVolume = project.voiceVolume,
-                backgroundVolume = project.backgroundVolume,
+                finalMixStereoWav = finalMixWav,
                 outputFile = outputMedia
             )
             if (!renderOk) {
@@ -475,7 +506,7 @@ class DubbingPipelineOrchestrator(
                 stage = PipelineStage.COMPLETED,
                 stageProgress = 1f,
                 overallProgress = 1f,
-                statusMessage = "Hindi dubbing ready",
+                statusMessage = "Dubbed $synthesizedCount Hindi segment(s)",
                 outputMediaPath = outputMedia.absolutePath,
                 outputSrtHindiPath = hindiSrt.absolutePath,
                 outputSrtBilingualPath = bilingualSrt.absolutePath,
@@ -483,7 +514,7 @@ class DubbingPipelineOrchestrator(
                 updatedAtMs = System.currentTimeMillis()
             ) ?: project
             repository.saveProject(completed)
-            emitSnapshot(projectId, PipelineStage.COMPLETED, 1f, 1f, "Hindi dubbing ready!", isRunning = false, canResume = false)
+            emitSnapshot(projectId, PipelineStage.COMPLETED, 1f, 1f, "Dubbed $synthesizedCount Hindi segment(s)!", isRunning = false, canResume = false)
             Result.success(completed)
         } catch (ce: CancellationException) {
             repository.updateProgress(projectId, PipelineStage.PAUSED, 0f, _runtime.value.overallProgress, "Paused by user")
@@ -590,6 +621,19 @@ class DubbingPipelineOrchestrator(
         val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
         return if (level >= 0 && scale > 0) ((level * 100) / scale) else 100
+    }
+
+    private fun buildSequentialFullWindows(durationMs: Long, chunkMs: Long): List<SpeechWindow> {
+        val list = ArrayList<SpeechWindow>()
+        var cursor = 0L
+        while (cursor < durationMs) {
+            val end = minOf(durationMs, cursor + chunkMs)
+            if (end - cursor >= 300L) {
+                list.add(SpeechWindow(cursor, end, speakerId = 0))
+            }
+            cursor = end
+        }
+        return list
     }
 
     private fun sanitizeFileName(raw: String): String =
