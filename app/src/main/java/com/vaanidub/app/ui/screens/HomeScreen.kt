@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.vaanidub.app.BuildConfig
 import com.vaanidub.app.domain.model.DubbingProject
 import com.vaanidub.app.domain.model.PipelineStage
 import com.vaanidub.app.ui.state.DubbingViewModel
@@ -91,7 +92,7 @@ fun HomeScreen(
                 Column {
                     Text("VaaniDub Studio", fontWeight = FontWeight.Bold)
                     Text(
-                        "100% Offline English → Hindi AI Dubbing",
+                        "100% Offline English → Hindi • v${BuildConfig.VERSION_NAME}",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

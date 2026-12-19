@@ -89,14 +89,16 @@ class ModelDownloadManager(
                 } else {
                     1L
                 }
-                if (spec.archiveType == ArchiveType.RAW_FILE &&
+                val isJson = fileSpec.relativePath.endsWith(".json", ignoreCase = true)
+                val alreadyValid = spec.archiveType == ArchiveType.RAW_FILE &&
                     targetFile.exists() &&
-                    targetFile.length() >= minValidBytes
-                ) {
+                    targetFile.length() >= minValidBytes &&
+                    (!isJson || ModelStorageManager.isValidJsonFile(targetFile))
+                if (alreadyValid) {
                     cumulativeDone += targetFile.length()
                     continue
-                } else if (targetFile.exists() && targetFile.length() < minValidBytes) {
-                    // Remove previously truncated target file so we re-fetch cleanly
+                } else if (targetFile.exists()) {
+                    // Remove previously truncated or corrupt target file so we re-fetch cleanly
                     targetFile.delete()
                 }
 

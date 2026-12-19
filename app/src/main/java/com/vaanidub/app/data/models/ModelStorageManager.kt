@@ -41,11 +41,8 @@ class ModelStorageManager(private val context: Context) {
                     1L
                 }
                 if (f.length() < minExpected) return@all false
-                if (fileSpec.relativePath.endsWith(".json", ignoreCase = true) && f.length() < 5_000_000L) {
-                    val validJson = runCatching {
-                        Json.parseToJsonElement(f.readText()).jsonObject.isNotEmpty()
-                    }.getOrDefault(false)
-                    if (!validJson) return@all false
+                if (fileSpec.relativePath.endsWith(".json", ignoreCase = true) && !isValidJsonFile(f)) {
+                    return@all false
                 }
                 true
             }
@@ -168,6 +165,16 @@ class ModelStorageManager(private val context: Context) {
     fun queryDisplayName(uri: Uri): String? {
         return context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
             if (c.moveToFirst()) c.getString(0) else null
+        }
+    }
+
+    companion object {
+        internal fun isValidJsonFile(file: File): Boolean {
+            if (!file.exists()) return false
+            if (file.length() >= 5_000_000L) return true
+            return runCatching {
+                Json.parseToJsonElement(file.readText()).jsonObject.isNotEmpty()
+            }.getOrDefault(false)
         }
     }
 }

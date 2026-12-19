@@ -123,6 +123,14 @@ class DubbingPipelineOrchestrator(
                 updatedAtMs = System.currentTimeMillis()
             )
             repository.saveProject(project)
+            emitSnapshot(
+                projectId,
+                project.stage,
+                project.stageProgress,
+                project.overallProgress,
+                "Preparing offline dubbing pipeline...",
+                isRunning = true
+            )
 
             val wav16k = File(projectDir, "audio_16k_mono.wav")
             val wav44k = File(projectDir, "audio_44k_orig.wav")
@@ -209,8 +217,11 @@ class DubbingPipelineOrchestrator(
                                 emitSnapshot(projectId, PipelineStage.TRANSCRIBING, frac, 0.29f + frac * 0.19f, msg, isRunning = true)
                             }
                         )
-                        // If VAD windows yielded 0 transcripts, retry directly across full audio in 28s chunks
-                        if (firstPass.second.none { it.text.isNotBlank() } && !cancelRequested.get() && project.durationMs > 300L) {
+                        // If VAD windows yielded 0 speakable transcripts, retry directly across full audio in 28s chunks
+                        if (firstPass.second.none { ch -> ch.text.any { it.isLetterOrDigit() } } &&
+                            !cancelRequested.get() &&
+                            project.durationMs > 300L
+                        ) {
                             val fullWindows = buildSequentialFullWindows(project.durationMs, chunkMs = 28_000L)
                             engine.transcribeWindows(
                                 wav16kMonoFile = wav16k,
@@ -231,7 +242,7 @@ class DubbingPipelineOrchestrator(
                 }
                 checkCancelled()
 
-                val safeTranscripts = transcripts.filter { it.text.isNotBlank() }
+                val safeTranscripts = transcripts.filter { ch -> ch.text.any { it.isLetterOrDigit() } }
                 if (safeTranscripts.isEmpty()) {
                     throw IOException(
                         "Whisper detected 0 spoken English words in this media. Verify the video has English speech or try Whisper Base in Models."

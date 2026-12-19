@@ -182,11 +182,20 @@ class ModelDownloadManagerTest {
             primaryRelativePath = "config.json"
         )
 
+        val validJson = """{"model_type": "marian", "vocab_size": 61950}"""
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                return MockResponse().setResponseCode(200).setBody(validJson)
+            }
+        }
+
         val dir = storage.modelDir(spec.id)
         File(dir, "config.json").writeText("<html>502 Bad Gateway</html>")
         assertFalse(storage.isInstalled(spec))
 
-        File(dir, "config.json").writeText("""{"model_type": "marian", "vocab_size": 61950}""")
+        // Download must replace the corrupt HTML file instead of skipping it
+        val repairRes = downloader.downloadModel(spec)
+        assertTrue(repairRes.isSuccess)
         assertTrue(storage.isInstalled(spec))
     }
 }

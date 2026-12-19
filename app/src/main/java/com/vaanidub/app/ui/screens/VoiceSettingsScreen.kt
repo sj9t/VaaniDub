@@ -35,7 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.vaanidub.app.ai.pipeline.PipelineRunMode
-import com.vaanidub.app.data.models.ModelCatalog
 import com.vaanidub.app.domain.model.ModelCategory
 import com.vaanidub.app.ui.state.DubbingViewModel
 
@@ -126,9 +125,11 @@ fun VoiceSettingsScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    ModelCatalog.voiceModels().take(3).forEach { voice ->
+                                    voiceStatuses.forEach { voiceStatus ->
+                                        val voice = voiceStatus.spec
                                         FilterChip(
                                             selected = mapping.voiceModelId == voice.id,
+                                            enabled = voiceStatus.isInstalled || mapping.voiceModelId == voice.id,
                                             onClick = {
                                                 viewModel.updateSpeakerVoiceMapping(
                                                     projectId,
@@ -136,7 +137,10 @@ fun VoiceSettingsScreen(
                                                     voice.id
                                                 )
                                             },
-                                            label = { Text(voice.name.substringBefore(" —")) }
+                                            label = {
+                                                val shortName = voice.name.substringBefore(" —")
+                                                Text(if (voiceStatus.isInstalled) shortName else "$shortName (Get in Models)")
+                                            }
                                         )
                                     }
                                 }

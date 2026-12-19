@@ -81,6 +81,7 @@ fun PreviewScreen(
 
     val dubbedExists = !p.outputMediaPath.isNullOrBlank() && File(p.outputMediaPath!!).exists()
     val mediaPath = if (playDubbed && dubbedExists) p.outputMediaPath!! else p.sourcePath
+    val mediaModified = remember(mediaPath, dubbedExists) { File(mediaPath).lastModified() }
 
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build()
@@ -100,7 +101,7 @@ fun PreviewScreen(
         }
     }
 
-    LaunchedEffect(mediaPath) {
+    LaunchedEffect(mediaPath, mediaModified) {
         val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val wasPlaying = exoPlayer.isPlaying
         exoPlayer.setMediaItem(MediaItem.fromUri(Uri.fromFile(File(mediaPath))))

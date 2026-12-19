@@ -146,7 +146,8 @@ class OpusMtTranslator(
                                 "input_ids" to decTensor,
                                 "encoder_hidden_states" to encoderHiddenTensor,
                                 "encoder_attention_mask" to encMaskTensor
-                            )
+                            ),
+                            setOf("logits")
                         ).use { decOut ->
                             @Suppress("UNCHECKED_CAST")
                             val logits3d = decOut[0].value as Array<Array<FloatArray>>
